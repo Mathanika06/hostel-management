@@ -1,0 +1,4111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>HostelIQ - Login</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect width='18' height='18' rx='5' fill='%236c5ce7'/%3E%3Cpath d='M2.6 8.4 9 3.2l6.4 5.2V15a.7.7 0 0 1-.7.7h-3.6v-3.9H6.9v3.9H3.3A.7.7 0 0 1 2.6 15V8.4Z' fill='%23fff'/%3E%3C/svg%3E">
+<!--
+  HostelIQ - owner app
+  ====================
+  Page 1: Login + Register (design shell, browser storage only).
+  Page 2: Dashboard + Hostel detail, with demo data seeded into localStorage.
+
+  HOW THIS FILE IS ORGANISED
+  --------------------------
+  <style>   1. Design tokens   2. Base   3. Shell / brand panel   4. Auth panel + forms
+            5. Views   6. Responsive   7. App shell (page 2+)
+  <body>    #auth-shell  (page 1)  .shell > aside.brand-panel + main.auth-panel
+            #app-shell   (page 2+) header.topbar + main.app-main
+                         > section.view#view-dashboard
+                         > section.view#view-hostel   + the room sheet
+  <script>  page 1: storage -> validation -> login -> register -> router -> boot
+            page 2: data model + seed -> storage -> dashboard -> hostel detail
+                    -> room sheet -> wiring -> boot
+
+  PAGES IN THIS FILE
+  ------------------
+  Page 1: Login, Register.
+  Page 2: Dashboard, Hostel detail, Room sheet.
+  Page 3: Manage hostels and rooms - add / edit / delete a hostel, add / edit /
+          delete a room, empty states, confirm dialog, toast.
+  Page 4: Students - list with search and All / Pending / Paid / Vacated, add,
+          edit, vacate (balance collected or written off), delete, and the
+          student detail with payment history.
+  Page 5: Payments - cash, and online with a reference + screenshot that starts
+          as Awaiting verification until the owner verifies or rejects it. The
+          reference is checked against every other payment.
+  Page 6: Pending rent - filter by hostel, due / received / balance / days
+          late, tap to record the payment, copy reminders (clipboard only).
+  Still to come: reports.
+
+  ADDING THE NEXT PAGES
+  ---------------------
+  Add a <section class="view" id="view-NAME"> inside #app-shell .app-main, then
+  call showAppView('NAME') from the nav. Tokens, .kpi, .panel, .hostel-card,
+  .room-row, .btn-add, .empty and .pill are already shared, so new screens
+  inherit the look.
+  Page 2's data lives in localStorage under hosteliq.data.v1 (hostels, rooms,
+  students): read it with loadData(), write it back with saveData().
+
+  WHERE THE NEXT PAGE GOES - REPORTS
+  ----------------------------------
+  Add <section class="view" id="view-reports"> next to #view-pending and a
+  <button class="tab" data-tab="reports"> in #app-tabs, then handle it in
+  HostelIQNav.go(). Everything it needs is already stored: hostels, rooms,
+  students (with status and vacate date) and payments (with mode, status,
+  receipt number and timestamp), so a report is a read over those arrays -
+  never a second copy of the numbers.
+
+  DATA (localStorage 'hosteliq.data.v1', version 2)
+  -------------------------------------------------
+  students[]: id, name, phone, hostelId, room, bed, type, due, paid, joinDate,
+              advance, status 'active'|'vacated', vacateDate, writtenOff
+  payments[]: id, studentId, hostelId, type, amount, mode 'cash'|'online',
+              warden, ref, thumb (compressed JPEG data URL), status
+              'paid'|'awaiting'|'rejected', receiptNo, at (ISO), reason
+  meta:       receiptSeq (receipt numbers are HIQ-0001 upward)
+  A bed is occupied only by an ACTIVE student, so vacating frees it; paid is
+  always recalculated from this month's verified payments.
+
+  PHOTO SLOT: the left image is an inline SVG drawn in code (offline, no assets).
+  To use a real photo, see the comment marked PHOTO SLOT below.
+-->
+<style>
+/* ============================================================
+   1. DESIGN TOKENS - change the palette in one place
+   ============================================================ */
+:root{
+  --navy-950:#070b1c;
+  --navy-900:#0b1026;
+  --navy-800:#111a3a;
+  --navy-700:#1b2450;
+  --navy-600:#2a3568;
+  --navy-btn:#0f1733;
+  --navy-btn-hover:#16204a;
+
+  --purple-600:#6c5ce7;
+  --purple-500:#7c6bf5;
+  --purple-300:#a99cff;
+  --purple-100:#ece9ff;
+
+  --ink:#12172b;
+  --ink-soft:#4b5470;
+  --ink-mute:#7b839c;
+  --line:#e3e6f0;
+  --line-strong:#cfd5e6;
+
+  --white:#ffffff;
+  --bg-soft:#f6f7fc;
+
+  --green:#1a9e63;
+  --green-bg:#e8f7ef;
+  --red:#d64545;
+  --red-bg:#fdecec;
+
+  --r-sm:10px;
+  --r-md:14px;
+  --r-lg:20px;
+  --r-xl:28px;
+
+  --shadow-panel:0 24px 60px rgba(7,11,28,.18);
+  --shadow-soft:0 6px 18px rgba(7,11,28,.08);
+  --shadow-btn:0 10px 22px rgba(15,23,51,.22);
+
+  --font:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+}
+
+/* ============================================================
+   2. BASE
+   ============================================================ */
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  font-family:var(--font);
+  background:var(--navy-900);
+  color:var(--ink);
+  -webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;
+}
+h1,h2,h3,p{margin:0}
+a{color:var(--purple-600);text-decoration:none}
+a:hover{text-decoration:underline}
+button{font-family:inherit}
+:focus-visible{outline:3px solid var(--purple-300);outline-offset:2px}
+
+/* ============================================================
+   3. SHELL + BRAND PANEL (left)
+   ============================================================ */
+.shell{
+  min-height:100vh;
+  min-height:100dvh;
+  display:flex;
+  align-items:stretch;
+  background:
+    radial-gradient(120% 90% at 8% 0%, #16204a 0%, rgba(22,32,74,0) 55%),
+    radial-gradient(90% 70% at 100% 100%, #241b52 0%, rgba(36,27,82,0) 60%),
+    var(--navy-900);
+}
+
+.brand-panel{
+  flex:1 1 auto;
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  gap:26px;
+  padding:36px 44px 40px;
+  color:#eef0ff;
+}
+
+/* small product wordmark */
+.wordmark{display:flex;align-items:center;gap:10px;flex:none}
+.wordmark .mark{
+  width:34px;height:34px;border-radius:11px;
+  background:linear-gradient(145deg,var(--purple-500),#4c3fd0);
+  display:grid;place-items:center;
+  box-shadow:0 6px 16px rgba(108,92,231,.35);
+  flex:none;
+}
+.wordmark .mark svg{display:block}
+.wordmark .word{
+  font-size:17px;font-weight:700;letter-spacing:.2px;color:#f3f2ff;
+}
+.wordmark .word .iq{color:var(--purple-300)}
+
+/* photo / illustration frame */
+.photo-frame{
+  flex:1 1 auto;
+  min-height:220px;
+  border-radius:var(--r-xl);
+  overflow:hidden;
+  position:relative;
+  background:var(--navy-800);
+  box-shadow:0 26px 60px rgba(4,7,20,.45), inset 0 0 0 1px rgba(255,255,255,.06);
+}
+.photo-frame svg,
+.photo-frame img{display:block;width:100%;height:100%;object-fit:cover}
+
+.brand-copy{flex:none}
+.brand-copy h1{
+  font-size:clamp(26px,2.6vw,38px);
+  line-height:1.15;
+  font-weight:700;
+  letter-spacing:-.4px;
+  color:#f7f7ff;
+}
+.brand-copy p{
+  margin-top:8px;
+  font-size:15px;
+  line-height:1.5;
+  color:#a8b0d4;
+}
+
+/* ============================================================
+   4. AUTH PANEL (right)
+   ============================================================ */
+.auth-panel{
+  flex:0 0 420px;
+  width:420px;
+  background:var(--white);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:44px 34px;
+  box-shadow:var(--shadow-panel);
+  overflow-y:auto;
+}
+.auth-inner{width:100%;max-width:352px}
+
+.view{display:none}
+.view.is-active{display:block;animation:fade .22s ease}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+.view h2{
+  font-size:26px;font-weight:700;letter-spacing:-.3px;color:var(--ink);
+}
+.view .sub{margin-top:6px;font-size:14px;color:var(--ink-mute)}
+
+/* form fields */
+form{margin-top:26px}
+.field{display:block;margin-bottom:16px}
+.field .label{
+  display:block;font-size:13px;font-weight:600;color:var(--ink-soft);margin-bottom:7px;
+}
+.field input{
+  width:100%;
+  height:52px;
+  padding:0 14px;
+  font-size:16px;
+  color:var(--ink);
+  background:var(--bg-soft);
+  border:1.5px solid var(--line);
+  border-radius:var(--r-md);
+  transition:border-color .15s,background .15s,box-shadow .15s;
+}
+.field input::placeholder{color:#a7adc2}
+.field input:focus{
+  outline:none;
+  background:var(--white);
+  border-color:var(--purple-500);
+  box-shadow:0 0 0 4px rgba(124,107,245,.16);
+}
+.field input[aria-invalid="true"]{
+  border-color:var(--red);
+  background:#fffafa;
+}
+.field input[aria-invalid="true"]:focus{box-shadow:0 0 0 4px rgba(214,69,69,.14)}
+.err{
+  display:none;
+  margin-top:6px;
+  font-size:12.5px;
+  line-height:1.4;
+  color:var(--red);
+}
+.err.is-on{display:block}
+
+.row-between{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin:-4px 0 20px;
+}
+.link-sm{font-size:13px;font-weight:600;color:var(--purple-600);background:none;border:0;padding:4px 2px;cursor:pointer}
+.link-sm:hover{text-decoration:underline}
+
+.btn-primary{
+  width:100%;
+  height:54px;
+  border:0;
+  border-radius:var(--r-md);
+  background:var(--navy-btn);
+  color:#f4f4ff;
+  font-size:16px;
+  font-weight:600;
+  letter-spacing:.2px;
+  cursor:pointer;
+  box-shadow:var(--shadow-btn);
+  transition:background .15s,transform .06s,box-shadow .15s;
+}
+.btn-primary:hover{background:var(--navy-btn-hover)}
+.btn-primary:active{transform:translateY(1px)}
+.btn-primary:disabled{opacity:.6;cursor:default}
+
+.btn-ghost{
+  width:100%;height:52px;border:1.5px solid var(--line-strong);border-radius:var(--r-md);
+  background:var(--white);color:var(--ink-soft);font-size:15px;font-weight:600;cursor:pointer;
+}
+.btn-ghost:hover{background:var(--bg-soft)}
+
+.foot{
+  margin-top:22px;text-align:center;font-size:13.5px;color:var(--ink-mute);
+}
+.foot a{font-weight:700;color:var(--purple-600)}
+
+/* messages */
+.note{
+  margin-top:16px;
+  padding:11px 13px;
+  border-radius:var(--r-sm);
+  font-size:13px;
+  line-height:1.45;
+  background:var(--bg-soft);
+  color:var(--ink-soft);
+  border:1px solid var(--line);
+}
+.note.is-good{background:var(--green-bg);color:#12694a;border-color:#c6ead8}
+.note.is-bad{background:var(--red-bg);color:#a52d2d;border-color:#f6d3d3}
+.note[hidden]{display:none}
+
+/* demo hint */
+.demo{
+  margin-top:18px;
+  display:flex;align-items:center;gap:8px;
+  padding:10px 12px;
+  border-radius:var(--r-sm);
+  background:var(--purple-100);
+  border:1px dashed #c9c2ff;
+  font-size:12.5px;
+  line-height:1.4;
+  color:#4a3fa8;
+}
+.demo b{font-weight:700;letter-spacing:.2px}
+
+.form-title{margin-top:0}
+
+/* ============================================================
+   5. RESPONSIVE - phone / tablet: banner on top, form below
+   ============================================================ */
+@media (max-width:900px){
+  .shell{flex-direction:column;min-height:100dvh}
+  .brand-panel{
+    flex:none;
+    gap:14px;
+    padding:18px 18px 22px;
+    border-radius:0 0 26px 26px;
+    background:
+      radial-gradient(120% 120% at 0% 0%, #1a2450 0%, rgba(26,36,80,0) 60%),
+      radial-gradient(90% 90% at 100% 100%, #2a1f5e 0%, rgba(42,31,94,0) 60%),
+      var(--navy-900);
+    box-shadow:0 14px 30px rgba(4,7,20,.28);
+  }
+  .photo-frame{
+    min-height:0;
+    height:200px;
+    max-width:560px;
+    margin:0 auto;
+    border-radius:var(--r-lg);
+    flex:none;
+  }
+  .brand-copy h1{font-size:22px;letter-spacing:-.2px}
+  .brand-copy p{font-size:13px;margin-top:4px}
+  .auth-panel{
+    flex:1 1 auto;width:100%;
+    padding:26px 20px 34px;
+    box-shadow:none;
+    align-items:flex-start;
+    border-radius:0;
+  }
+  .auth-inner{max-width:440px;margin:0 auto}
+  .view h2{font-size:23px}
+  form{margin-top:22px}
+}
+@media (max-width:520px){
+  .brand-panel{padding:16px 14px 20px}
+  .photo-frame{height:132px;max-width:100%}
+  .auth-panel{padding:22px 16px 30px}
+  .field input{height:54px}
+}
+/* signed-in placeholder state */
+.view .btn-ghost{margin-top:18px}
+
+@media (prefers-reduced-motion:reduce){
+  *{animation:none !important;transition:none !important}
+}
+
+/* ============================================================
+   7. PAGE 2 - APP SHELL (dashboard + hostel detail)
+   Same tokens as page 1. Screens are .view sections inside
+   #app-shell .app-main, so page 3+ drops in the same way.
+   ============================================================ */
+[hidden]{display:none !important}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+
+.app{min-height:100vh;min-height:100dvh;background:var(--bg-soft);display:flex;flex-direction:column}
+
+/* ---- top bar ---- */
+.topbar{
+  position:sticky;top:0;z-index:20;
+  background:linear-gradient(120deg,#0d1430 0%,#111a3a 55%,#1d1b4d 100%);
+  color:#eef0ff;
+  padding:12px 16px 14px;
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  gap:10px 16px;
+  box-shadow:0 6px 20px rgba(7,11,28,.18);
+}
+.topbar .wordmark .word{font-size:16px}
+.topbar .wordmark .mark{width:30px;height:30px;border-radius:10px}
+.topbar-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap;width:100%}
+.select-wrap{position:relative;flex:1 1 200px;min-width:0;max-width:280px}
+.select-wrap::after{
+  content:'';position:absolute;right:13px;top:50%;width:8px;height:8px;
+  border-right:2px solid var(--ink-soft);border-bottom:2px solid var(--ink-soft);
+  transform:translateY(-65%) rotate(45deg);pointer-events:none;
+}
+.select{
+  width:100%;height:42px;
+  appearance:none;-webkit-appearance:none;
+  padding:0 34px 0 12px;
+  font-family:inherit;font-size:14px;font-weight:600;color:var(--ink);
+  background:#fff;border:1px solid rgba(255,255,255,.18);
+  border-radius:11px;cursor:pointer;
+  text-overflow:ellipsis;
+}
+.select:focus{outline:none;box-shadow:0 0 0 3px rgba(124,107,245,.45)}
+.owner-chip{
+  display:flex;align-items:center;gap:8px;margin-left:auto;
+  background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.14);
+  border-radius:99px;padding:4px 5px 4px 12px;
+}
+.owner-chip .name{
+  font-size:12.5px;font-weight:600;color:#f1f2ff;
+  max-width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.btn-logout{
+  border:0;border-radius:99px;background:rgba(255,255,255,.16);color:#f4f5ff;
+  font-family:inherit;font-size:12.5px;font-weight:600;padding:7px 12px;cursor:pointer;
+}
+.btn-logout:hover{background:rgba(255,255,255,.26)}
+
+/* ---- page body ---- */
+.app-main{width:100%;max-width:1180px;margin:0 auto;padding:18px 16px 44px;flex:1 1 auto}
+.page-head{margin-bottom:14px}
+.page-head h2{font-size:20px;font-weight:700;letter-spacing:-.2px}
+.page-head .sub{margin-top:3px;font-size:13px;color:var(--ink-mute)}
+.section{margin-top:18px}
+.section-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:9px}
+.section-head h3{font-size:14.5px;font-weight:700}
+.section-head .hint{font-size:12px;color:var(--ink-mute)}
+
+/* ---- KPI cards ---- */
+.kpi-grid{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.kpi{
+  background:#fff;border:1px solid var(--line);border-radius:var(--r-md);
+  padding:12px 13px;box-shadow:var(--shadow-soft);
+}
+.kpi .k-label{font-size:11.5px;font-weight:600;color:var(--ink-mute);line-height:1.3}
+.kpi .k-value{margin-top:5px;font-size:21px;font-weight:700;line-height:1.1;letter-spacing:-.3px}
+.kpi .k-value small{font-size:11.5px;font-weight:600;color:var(--ink-mute);margin-left:2px}
+.kpi.is-money .k-value{font-size:19px}
+.kpi.is-warn .k-value{color:var(--red)}
+
+/* ---- panels / income ---- */
+.panel{
+  background:#fff;border:1px solid var(--line);border-radius:var(--r-lg);
+  padding:14px 15px;box-shadow:var(--shadow-soft);
+}
+.income-row{display:flex;align-items:center;gap:10px;padding:9px 0}
+.income-row + .income-row{border-top:1px solid var(--line)}
+.income-row .i-label{flex:0 0 104px;font-size:13px;font-weight:600;color:var(--ink-soft)}
+.income-row .i-bar{flex:1 1 auto;height:8px;border-radius:99px;background:var(--line);overflow:hidden;min-width:40px}
+.income-row .i-bar span{display:block;height:100%;border-radius:99px}
+.income-row .i-amt{flex:0 0 auto;font-size:13.5px;font-weight:700;font-variant-numeric:tabular-nums}
+.income-total{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding-top:11px;border-top:1.5px solid var(--line)}
+.income-total .t-label{font-size:13px;font-weight:700;color:var(--ink-soft)}
+.income-total .t-amt{font-size:18px;font-weight:700;letter-spacing:-.2px}
+
+/* ---- hostel cards ---- */
+.hostel-grid{display:grid;gap:11px;grid-template-columns:1fr}
+.hostel-card{
+  display:block;width:100%;text-align:left;
+  background:#fff;border:1px solid var(--line);border-radius:var(--r-lg);
+  padding:14px 15px;box-shadow:var(--shadow-soft);cursor:pointer;
+  font-family:inherit;color:var(--ink);
+  transition:box-shadow .15s,transform .1s,border-color .15s;
+}
+.hostel-card:hover{border-color:#c9c2ff;box-shadow:0 10px 26px rgba(108,92,231,.16);transform:translateY(-1px)}
+.hc-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.hc-name{font-size:15px;font-weight:700;line-height:1.3}
+.hc-area{margin-top:2px;font-size:12px;color:var(--ink-mute)}
+.chev{color:var(--purple-600);font-size:18px;line-height:1;flex:none;margin-top:2px}
+.hc-meta{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:11px;font-size:12.5px;color:var(--ink-soft)}
+.hc-meta b{color:var(--ink);font-weight:700}
+.pill{
+  display:inline-block;padding:3px 9px;border-radius:99px;
+  font-size:11px;font-weight:700;letter-spacing:.1px;white-space:nowrap;
+}
+.pill.ac{background:#e9eeff;color:#2f4bb0}
+.pill.normal{background:#e6f6ee;color:#177a4e}
+.pill.paid{background:var(--green-bg);color:var(--green)}
+.pill.pending{background:var(--red-bg);color:var(--red)}
+.pill.amount{background:#fdf0e4;color:#9a5b12}
+
+/* ---- hostel detail ---- */
+.back-btn{
+  display:inline-flex;align-items:center;gap:6px;
+  border:1px solid var(--line-strong);background:#fff;color:var(--ink-soft);
+  border-radius:99px;padding:8px 14px 8px 11px;font-family:inherit;font-size:13px;font-weight:600;
+  cursor:pointer;margin-bottom:14px;box-shadow:var(--shadow-soft);
+}
+.back-btn:hover{background:var(--bg-soft)}
+.detail-boxes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:6px}
+.room-list{display:grid;gap:8px}
+.room-row{
+  display:flex;align-items:center;gap:9px;width:100%;text-align:left;
+  background:#fff;border:1px solid var(--line);border-radius:var(--r-md);
+  padding:11px 12px;font-family:inherit;color:var(--ink);cursor:pointer;
+  box-shadow:var(--shadow-soft);
+}
+.room-row:hover{border-color:#c9c2ff}
+.room-no{flex:0 0 auto;font-size:14px;font-weight:700;min-width:40px;white-space:nowrap}
+/* one line always: badge + free beds stay together, the count sits right */
+.room-mid{flex:0 1 auto;min-width:0;display:flex;flex-wrap:nowrap;align-items:center;gap:6px;overflow:hidden}
+.room-free{flex:0 0 auto;font-size:12px;font-weight:600;color:var(--ink-soft);white-space:nowrap}
+.room-free.is-full{color:var(--red)}
+.room-count{flex:0 0 auto;margin-left:auto;font-size:11.5px;color:var(--ink-mute);white-space:nowrap;padding-left:6px}
+
+/* ---- room sheet ---- */
+.sheet-scrim{
+  position:fixed;inset:0;z-index:60;background:rgba(7,11,28,.52);
+  display:flex;align-items:flex-end;justify-content:center;padding:0;
+}
+.sheet{
+  width:100%;max-width:520px;max-height:82vh;overflow:auto;
+  background:#fff;border-radius:20px 20px 0 0;
+  padding:0 18px 24px;box-shadow:0 -12px 40px rgba(7,11,28,.3);
+  animation:sheetUp .2s ease;
+}
+@keyframes sheetUp{from{transform:translateY(14px);opacity:.6}to{transform:none;opacity:1}}
+.sheet-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:6px;
+  position:sticky;top:0;z-index:2;background:#fff;padding:16px 0 8px}
+.sheet-head h3{font-size:16.5px;font-weight:700}
+.sheet-head .sub{margin-top:2px;font-size:12.5px;color:var(--ink-mute)}
+.sheet-close{
+  flex:none;border:0;width:34px;height:34px;border-radius:99px;
+  background:var(--bg-soft);color:var(--ink-soft);font-size:17px;line-height:1;cursor:pointer;
+}
+.sheet-close:hover{background:#eceef7}
+.occ{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}
+.occ:last-of-type{border-bottom:0}
+.occ .who{font-size:14px;font-weight:600}
+.occ .bed{font-size:11.5px;color:var(--ink-mute);margin-top:2px}
+.free-row{display:flex;align-items:center;gap:8px;padding:9px 0;font-size:13px;color:var(--ink-mute);border-top:1px dashed var(--line)}
+
+/* ---- responsive ---- */
+@media (max-width:699px){
+  /* phone: wordmark + owner on the first row, selector full width under them */
+  .topbar-right{display:contents}
+  .topbar .wordmark{order:1}
+  .owner-chip{order:2;margin-left:auto}
+  .select-wrap{order:3;flex:1 1 100%;max-width:none}
+}
+@media (max-width:520px){
+  .topbar{padding:11px 14px 13px}
+  /* room rows: tighter type so "Normal Sharing" + "0 / 2 free" + count share one line */
+  .room-row{gap:7px;padding:10px 11px}
+  .room-no{min-width:0;font-size:13.5px}
+  .room-mid{gap:5px}
+  .room-mid .pill{font-size:10px;padding:2px 7px}
+  .room-free{font-size:11px}
+  .room-count{font-size:10.5px;padding-left:4px}
+  .room-row .chev{font-size:16px}
+  .topbar-right .select-wrap{max-width:none}
+  .app-main{padding:16px 14px 40px}
+  .page-head h2{font-size:18.5px}
+  .kpi .k-value{font-size:20px}
+}
+@media (max-width:359px){
+  .room-count{display:none}
+}
+@media (min-width:700px){
+  .kpi-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .hostel-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .topbar-right{width:auto;flex-wrap:nowrap}
+  .app-main{padding:22px 24px 48px}
+  .sheet-scrim{align-items:center;padding:24px}
+  .sheet{border-radius:20px}
+}
+@media (min-width:1220px){
+  .topbar{padding-left:calc((100vw - 1180px) / 2 + 24px);padding-right:calc((100vw - 1180px) / 2 + 24px)}
+}
+@media (min-width:1000px){
+  .kpi-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .hostel-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .detail-boxes{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+
+/* ============================================================
+   8. PAGE 3 - MANAGE HOSTELS & ROOMS
+   Add / edit / delete for hostels and rooms, empty states, the
+   form sheet, the confirm dialog and the toast. Same tokens as
+   pages 1 and 2, so the screens inherit the look.
+   ============================================================ */
+
+/* ---- section head with an action button ---- */
+.head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+
+/* small "+ Add ..." button, used in section heads and empty states */
+.btn-add{
+  display:inline-flex;align-items:center;gap:5px;
+  border:0;border-radius:99px;background:var(--navy-btn);color:#f4f4ff;
+  font-family:inherit;font-size:12.5px;font-weight:700;letter-spacing:.1px;
+  padding:8px 13px;cursor:pointer;box-shadow:0 6px 14px rgba(15,23,51,.18);
+  transition:background .15s,transform .06s;
+}
+.btn-add:hover{background:var(--navy-btn-hover)}
+.btn-add:active{transform:translateY(1px)}
+.btn-add .plus{font-size:14px;line-height:1;font-weight:700;margin-top:-1px}
+
+/* small outline buttons (edit / delete in the hostel detail and room sheet) */
+.btn-sm{
+  display:inline-flex;align-items:center;gap:6px;
+  border:1.5px solid var(--line-strong);border-radius:99px;background:#fff;
+  color:var(--ink-soft);font-family:inherit;font-size:12.5px;font-weight:700;
+  padding:8px 14px;cursor:pointer;box-shadow:var(--shadow-soft);
+}
+.btn-sm:hover{background:var(--bg-soft)}
+.btn-sm.is-danger{color:var(--red);border-color:#f0cccc}
+.btn-sm.is-danger:hover{background:var(--red-bg);border-color:#e9b9b9}
+.hostel-actions{display:flex;gap:8px;flex-wrap:wrap;margin:-2px 0 14px}
+.hd-phone{margin:6px 0 0;font-size:12.5px;color:var(--ink-soft);display:flex;align-items:center;gap:6px}
+.hd-phone b{font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
+
+/* ---- empty states ---- */
+.empty{
+  background:#fff;border:1px dashed var(--line-strong);border-radius:var(--r-lg);
+  padding:26px 18px 24px;text-align:center;box-shadow:var(--shadow-soft);
+}
+.empty .e-icon{
+  width:46px;height:46px;border-radius:14px;margin:0 auto 12px;
+  display:grid;place-items:center;background:var(--purple-100);color:var(--purple-600);
+  font-size:22px;line-height:1;
+}
+.empty h4{font-size:15px;font-weight:700;color:var(--ink)}
+.empty p{margin-top:5px;font-size:13px;line-height:1.5;color:var(--ink-mute);max-width:340px;margin-left:auto;margin-right:auto}
+.empty .btn-add{margin-top:14px}
+
+/* ---- form sheet: fields reuse page 1's .field / .label / .err ---- */
+.form-sheet{max-width:460px}
+.form-sheet form{margin-top:14px}
+.field select,
+.field input[type="number"]{
+  width:100%;height:52px;padding:0 14px;font-family:inherit;font-size:16px;color:var(--ink);
+  background:var(--bg-soft);border:1.5px solid var(--line);border-radius:var(--r-md);
+  transition:border-color .15s,background .15s,box-shadow .15s;
+}
+.field select{
+  appearance:none;-webkit-appearance:none;padding-right:38px;cursor:pointer;
+}
+.field input[type="number"]{-moz-appearance:textfield;appearance:textfield}
+.field select:focus,.field input[type="number"]:focus{
+  outline:none;background:var(--white);border-color:var(--purple-500);
+  box-shadow:0 0 0 4px rgba(124,107,245,.16);
+}
+.field input[aria-invalid="true"],.field select[aria-invalid="true"]{border-color:var(--red);background:#fffafa}
+.field .label .req{color:var(--red);font-weight:700}
+.field .label .opt{color:var(--ink-mute);font-weight:600}
+
+/* segmented room-type picker (two big taps, no native dropdown) */
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.seg-btn{
+  border:1.5px solid var(--line);background:var(--bg-soft);border-radius:var(--r-md);
+  padding:10px 10px 9px;text-align:left;cursor:pointer;font-family:inherit;color:var(--ink);
+  transition:border-color .15s,background .15s,box-shadow .15s;
+}
+.seg-btn .s-name{display:block;font-size:13px;font-weight:700;line-height:1.2}
+.seg-btn .s-rent{display:block;margin-top:3px;font-size:11.5px;font-weight:600;color:var(--ink-mute)}
+.seg-btn:hover{border-color:#c9c2ff}
+.seg-btn.is-on{
+  background:var(--purple-100);border-color:var(--purple-500);color:#3d31a8;
+  box-shadow:0 0 0 3px rgba(124,107,245,.14);
+}
+.seg-btn.is-on .s-rent{color:#5a4fc0}
+.seg-note{display:block;margin-top:7px;font-size:12px;color:var(--ink-mute)}
+
+/* actions at the bottom of a sheet */
+.sheet-actions{display:flex;gap:10px;margin-top:18px;align-items:stretch}
+.sheet-actions .btn-ghost{flex:0 0 auto;width:auto;padding:0 18px;height:54px}
+.sheet-actions .btn-primary{flex:1 1 auto;width:auto}
+.sheet .note{margin-top:12px}
+#room-sheet-actions{margin-top:16px;flex-wrap:wrap}
+#room-sheet-actions .btn-sm{flex:1 1 auto;justify-content:center}
+
+/* ---- confirm dialog ---- */
+.confirm-scrim{align-items:center;padding:20px}
+.confirm{
+  width:100%;max-width:400px;background:#fff;border-radius:var(--r-lg);
+  padding:22px 20px 18px;box-shadow:0 26px 60px rgba(7,11,28,.34);
+  animation:sheetUp .18s ease;text-align:left;
+}
+.confirm .c-icon{
+  width:44px;height:44px;border-radius:14px;display:grid;place-items:center;
+  background:var(--red-bg);color:var(--red);font-size:22px;font-weight:800;margin-bottom:12px;
+}
+.confirm h3{font-size:17px;font-weight:700;line-height:1.3}
+.confirm p{margin-top:7px;font-size:13.5px;line-height:1.55;color:var(--ink-soft)}
+.confirm p b{color:var(--ink)}
+.confirm-actions{display:flex;gap:10px;margin-top:18px}
+.confirm-actions .btn-ghost{flex:1 1 0;height:50px}
+.btn-danger{
+  flex:1 1 0;height:50px;border:0;border-radius:var(--r-md);
+  background:var(--red);color:#fff;font-family:inherit;font-size:15px;font-weight:700;
+  cursor:pointer;box-shadow:0 8px 18px rgba(214,69,69,.28);
+}
+.btn-danger:hover{background:#bf3939}
+
+/* ---- toast ---- */
+.toast{
+  position:fixed;left:50%;bottom:24px;z-index:80;
+  transform:translate(-50%,14px);
+  background:var(--navy-900);color:#f2f3ff;
+  border:1px solid rgba(255,255,255,.14);
+  border-radius:99px;padding:11px 18px;
+  font-size:13px;font-weight:600;line-height:1.3;max-width:calc(100vw - 32px);
+  box-shadow:0 14px 34px rgba(7,11,28,.36);
+  opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;
+  text-align:center;
+}
+.toast.is-on{opacity:1;transform:translate(-50%,0)}
+.toast .tick{color:var(--purple-300);margin-right:6px}
+
+@media (min-width:700px){
+  .form-sheet{max-width:640px}
+  .form-sheet #form-body{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;align-items:start}
+  .form-sheet #form-body .field-wide{grid-column:1/-1}
+}
+@media (max-width:520px){
+  .empty{padding:22px 14px 20px}
+  .confirm{padding:20px 16px 16px}
+  .form-sheet{padding-bottom:28px}
+}
+@media (min-width:700px){
+  .confirm-scrim{align-items:center}
+}
+
+/* new hostel card: brief ring so the owner sees where it landed */
+.hostel-card.is-new{border-color:var(--purple-500);box-shadow:0 0 0 3px rgba(124,107,245,.28),0 10px 26px rgba(108,92,231,.18)}
+/* ============================================================
+   9. PAGES 4-6 - STUDENTS, PAYMENTS, PENDING RENT
+   Same tokens and components as pages 1-3: .panel, .kpi, .pill,
+   .btn-add, .btn-sm, .empty, .room-row-style rows, the shared form
+   sheet, the confirm dialog and the toast.
+   ============================================================ */
+
+/* ---- app tabs (Dashboard / Students / Payments / Pending) ---- */
+.tabs{
+  display:flex;gap:6px;padding:10px 14px 0;max-width:1180px;margin:0 auto;width:100%;
+  overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;
+}
+.tabs::-webkit-scrollbar{display:none}
+.tab{
+  flex:0 0 auto;border:1px solid var(--line);background:#fff;color:var(--ink-soft);
+  border-radius:99px;padding:7px 12px;font-family:inherit;font-size:12px;font-weight:700;
+  cursor:pointer;white-space:nowrap;
+}
+.tab:hover{border-color:#c9c2ff;color:var(--ink)}
+.tab.is-on{background:var(--navy-btn);border-color:var(--navy-btn);color:#f4f4ff}
+
+/* ---- search + filter chips ---- */
+.search-wrap{position:relative;margin:2px 0 10px}
+.search-wrap input{
+  width:100%;height:46px;padding:0 14px 0 38px;font-family:inherit;font-size:15px;color:var(--ink);
+  background:#fff;border:1.5px solid var(--line);border-radius:var(--r-md);
+}
+.search-wrap input::placeholder{color:#a7adc2}
+.search-wrap input:focus{outline:none;border-color:var(--purple-500);box-shadow:0 0 0 4px rgba(124,107,245,.14)}
+.search-wrap .s-icon{
+  position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--ink-mute);
+  font-size:14px;pointer-events:none;
+}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{
+  flex:0 0 auto;border:1px solid var(--line);background:#fff;color:var(--ink-soft);
+  border-radius:99px;padding:6px 12px;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;
+}
+.chip:hover{border-color:#c9c2ff}
+.chip.is-on{background:var(--purple-100);border-color:var(--purple-500);color:#3d31a8}
+.chip .n{font-weight:700;opacity:.75;margin-left:4px}
+.chips-hostel{margin-bottom:10px}
+.chips-hostel .chip{font-size:12px;padding:7px 13px}
+
+/* ---- list rows (students, payments, pending) ---- */
+.list{display:grid;gap:8px}
+.row{
+  display:flex;align-items:center;gap:10px;width:100%;text-align:left;
+  background:#fff;border:1px solid var(--line);border-radius:var(--r-md);
+  padding:11px 12px;font-family:inherit;color:var(--ink);cursor:pointer;
+  box-shadow:var(--shadow-soft);
+}
+.row:hover{border-color:#c9c2ff}
+.row .r-main{flex:1 1 auto;min-width:0}
+.row .r-name{display:block;font-size:14px;font-weight:700;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .r-meta{display:block;margin-top:2px;font-size:11.5px;line-height:1.4;color:var(--ink-mute);overflow-wrap:anywhere}
+.row .r-right{flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.row .r-amt{font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.row .r-amt.is-pending{color:var(--red)}
+.row .chev{font-size:16px}
+
+/* a row that is not a button (payment history) */
+.row.is-static{cursor:default}
+.row.is-static:hover{border-color:var(--line)}
+
+/* ---- student detail ---- */
+.kv-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.kv{background:#fff;border:1px solid var(--line);border-radius:var(--r-md);padding:10px 12px;box-shadow:var(--shadow-soft)}
+.kv .k{font-size:11px;font-weight:600;color:var(--ink-mute)}
+.kv .v{margin-top:3px;font-size:14px;font-weight:700;overflow-wrap:anywhere}
+.kv .v.is-pending{color:var(--red)}
+.st-actions{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.st-actions .btn-sm{flex:1 1 auto;justify-content:center}
+
+/* ---- payments ---- */
+.thumb{
+  flex:0 0 auto;width:38px;height:48px;border-radius:8px;object-fit:cover;
+  border:1px solid var(--line);background:var(--bg-soft);
+}
+.thumb-ph{
+  flex:0 0 auto;width:38px;height:48px;border-radius:8px;border:1px dashed var(--line-strong);
+  display:grid;place-items:center;font-size:15px;color:var(--ink-mute);background:var(--bg-soft);
+}
+.pay-status{font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:99px;white-space:nowrap}
+.pay-status.ok{background:var(--green-bg);color:var(--green)}
+.pay-status.wait{background:#fdf0e4;color:#9a5b12}
+.pay-status.no{background:var(--red-bg);color:var(--red)}
+.row-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+.row-actions .btn-sm{flex:0 0 auto;padding:6px 12px;font-size:12px}
+
+/* file picker inside the form sheet */
+.file-field{display:block}
+.file-field input[type="file"]{
+  width:100%;font-family:inherit;font-size:13px;color:var(--ink-soft);
+  background:var(--bg-soft);border:1.5px dashed var(--line-strong);border-radius:var(--r-md);
+  padding:12px;
+}
+.file-field input[type="file"]::file-selector-button{
+  font-family:inherit;font-size:12.5px;font-weight:700;color:var(--ink);
+  border:1px solid var(--line-strong);background:#fff;border-radius:99px;padding:7px 12px;margin-right:10px;cursor:pointer;
+}
+.thumb-preview{margin-top:9px;display:flex;align-items:center;gap:10px}
+.thumb-preview img{width:56px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.thumb-preview .tp-note{font-size:11.5px;color:var(--ink-mute);line-height:1.4}
+
+/* field hints inside forms */
+.field .hint-line{display:block;margin-top:6px;font-size:11.5px;color:var(--ink-mute)}
+.field .hint-line b{color:var(--ink-soft)}
+
+/* ---- pending rent ---- */
+.pending-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.pending-head .select-inline{
+  flex:1 1 160px;min-width:0;height:42px;padding:0 12px;font-family:inherit;font-size:13px;font-weight:600;
+  color:var(--ink);background:#fff;border:1.5px solid var(--line);border-radius:11px;
+}
+.pending-head .select-inline:focus{outline:none;border-color:var(--purple-500);box-shadow:0 0 0 3px rgba(124,107,245,.16)}
+.reminder-out{
+  margin-top:10px;padding:12px 13px;border-radius:var(--r-md);background:var(--bg-soft);
+  border:1px dashed var(--line-strong);font-size:12.5px;line-height:1.55;color:var(--ink-soft);
+  white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.reminder-out[hidden]{display:none}
+.days-late{font-size:10.5px;font-weight:700;color:var(--red);white-space:nowrap}
+.days-note{font-size:10.5px;font-weight:700;color:var(--ink-mute);white-space:nowrap}
+.days-note.is-new{color:var(--purple-600)}
+
+/* ---- responsive ---- */
+@media (max-width:520px){
+  .tabs{padding:8px 12px 0}
+  .row{padding:10px 11px;gap:8px}
+  .row .r-name{font-size:13.5px}
+  .kv-grid{gap:8px}
+}
+@media (min-width:700px){
+  .tabs{padding:12px 24px 0}
+  .kv-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .list{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (min-width:1000px){
+  .kv-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+
+</style>
+</head>
+<body>
+<div class="shell" id="auth-shell">
+
+  <!-- ================= LEFT: brand panel ================= -->
+  <aside class="brand-panel">
+    <div class="wordmark">
+      <span class="mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+          <path d="M2 8.2 9 2.6l7 5.6V16a.8.8 0 0 1-.8.8h-4.1v-4.3H6.9V16.8H2.8A.8.8 0 0 1 2 16V8.2Z" fill="#fff" opacity=".95"/>
+        </svg>
+      </span>
+      <span class="word">Hostel<span class="iq">IQ</span></span>
+    </div>
+
+    <div class="photo-frame">
+      <!-- ==========================================================
+           PHOTO SLOT
+           The room below is an inline SVG so the file works offline.
+           To use a real photo instead, delete this whole <svg> block
+           and put this in its place (keep the filename you have):
+               <img src="hostel-room.jpg" alt="Hostel bunk room">
+           The frame already crops it to fit (object-fit:cover), so any
+           landscape photo works. Nothing else needs to change.
+           ========================================================== -->
+      <svg id="room-art" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid slice" role="img"
+           aria-label="Illustration of a modern hostel bunk room">
+        <defs>
+          <linearGradient id="wall" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#1b2551"/>
+            <stop offset="1" stop-color="#0d1330"/>
+          </linearGradient>
+          <linearGradient id="blanket" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#7c6bf5"/>
+            <stop offset="1" stop-color="#4a3fc4"/>
+          </linearGradient>
+          <linearGradient id="mattress" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#ded9ff"/>
+            <stop offset="1" stop-color="#b3aae8"/>
+          </linearGradient>
+          <linearGradient id="pillow" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#ffffff"/>
+            <stop offset="1" stop-color="#dcd6fb"/>
+          </linearGradient>
+          <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#101736"/>
+            <stop offset="1" stop-color="#050915"/>
+          </linearGradient>
+          <radialGradient id="lampGlow" cx="50%" cy="50%" r="50%">
+            <stop offset="0" stop-color="#ffd9a8" stop-opacity=".55"/>
+            <stop offset="1" stop-color="#ffd9a8" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="purpleGlow" cx="50%" cy="50%" r="50%">
+            <stop offset="0" stop-color="#7c6bf5" stop-opacity=".38"/>
+            <stop offset="1" stop-color="#7c6bf5" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+
+        <!-- room shell -->
+        <rect width="800" height="600" fill="url(#wall)"/>
+        <circle cx="120" cy="90" r="220" fill="url(#purpleGlow)"/>
+        <g stroke="#ffffff" stroke-opacity=".05" stroke-width="2">
+          <path d="M210 0v440M400 0v440M590 0v440"/>
+        </g>
+        <rect y="440" width="800" height="160" fill="url(#floor)"/>
+        <path d="M0 440h800" stroke="#7c6bf5" stroke-opacity=".25" stroke-width="3"/>
+
+        <!-- framed wall art above the bed -->
+        <g>
+          <rect x="196" y="84" width="150" height="86" rx="10" fill="#16204a" stroke="#2b3568" stroke-width="3"/>
+          <circle cx="240" cy="118" r="16" fill="#7c6bf5" opacity=".55"/>
+          <path d="M262 148l26-34 22 28 12-16 18 22v14H262z" fill="#4a4fc0" opacity=".65"/>
+        </g>
+
+        <!-- window with night sky -->
+        <g>
+          <rect x="524" y="64" width="204" height="164" rx="16" fill="#0a1233" stroke="#2b3568" stroke-width="3"/>
+          <circle cx="668" cy="104" r="17" fill="#c9c4ff" opacity=".55"/>
+          <circle cx="655" cy="98" r="15" fill="#0a1233" opacity=".9"/>
+          <g fill="#e9e6ff" opacity=".7">
+            <circle cx="566" cy="100" r="2.4"/><circle cx="602" cy="128" r="1.8"/>
+            <circle cx="640" cy="86" r="1.6"/><circle cx="694" cy="140" r="2.2"/>
+            <circle cx="580" cy="160" r="1.7"/><circle cx="712" cy="96" r="1.5"/>
+          </g>
+          <g stroke="#2b3568" stroke-width="3">
+            <path d="M626 64v164M524 146h204"/>
+          </g>
+          <rect x="514" y="228" width="224" height="11" rx="5" fill="#232c5c"/>
+        </g>
+
+        <!-- bunk bed frame -->
+        <g>
+          <rect x="118" y="196" width="330" height="11" rx="5" fill="#2b3568"/>
+          <rect x="118" y="206" width="14" height="252" rx="5" fill="#232c5c"/>
+          <rect x="434" y="206" width="14" height="252" rx="5" fill="#232c5c"/>
+
+          <!-- upper bunk -->
+          <rect x="132" y="252" width="302" height="30" rx="9" fill="url(#mattress)"/>
+          <rect x="246" y="246" width="188" height="40" rx="12" fill="url(#blanket)"/>
+          <rect x="146" y="236" width="78" height="24" rx="12" fill="url(#pillow)"/>
+          <path d="M132 288h302" stroke="#0b1026" stroke-opacity=".45" stroke-width="4"/>
+
+          <!-- lower bunk -->
+          <rect x="132" y="384" width="302" height="30" rx="9" fill="url(#mattress)"/>
+          <rect x="246" y="378" width="188" height="40" rx="12" fill="url(#blanket)"/>
+          <rect x="146" y="368" width="78" height="24" rx="12" fill="url(#pillow)"/>
+          <path d="M132 420h302" stroke="#0b1026" stroke-opacity=".45" stroke-width="4"/>
+
+          <!-- ladder -->
+          <g stroke="#2b3568" stroke-width="8" stroke-linecap="round">
+            <path d="M470 214v196M502 214v196"/>
+            <path d="M470 250h32M470 292h32M470 334h32M470 376h32"/>
+          </g>
+        </g>
+
+        <!-- bedside table + lamp -->
+        <g>
+          <circle cx="76" cy="352" r="72" fill="url(#lampGlow)"/>
+          <rect x="34" y="392" width="72" height="76" rx="9" fill="#1b2450" stroke="#2b3568" stroke-width="2"/>
+          <path d="M76 392v-14" stroke="#3a4680" stroke-width="5"/>
+          <path d="M52 352h48l-9-30H61l-9 30Z" fill="#e8d9ff" opacity=".92"/>
+          <circle cx="76" cy="318" r="4" fill="#ffd9a8"/>
+        </g>
+
+        <!-- rug, plant, floor shading -->
+        <ellipse cx="300" cy="470" rx="196" ry="14" fill="#05091a" opacity=".55"/>
+        <ellipse cx="300" cy="490" rx="214" ry="24" fill="#131c40" opacity=".8"/>
+        <g>
+          <path d="M700 470h58l-7 44h-44l-7-44Z" fill="#1b2450" stroke="#2b3568" stroke-width="3"/>
+          <path d="M729 470c0-30-16-44-34-48 20-6 34 6 34 22 0-18 14-30 34-24-18 4-34 18-34 50Z" fill="#3d47a8"/>
+          <path d="M729 468c-4-26 6-44 22-52-8 18-10 34-8 52Z" fill="#4f58c9" opacity=".8"/>
+        </g>
+      </svg>
+    </div>
+
+    <div class="brand-copy">
+      <h1>Hostel Management</h1>
+      <p>Professional System for Modern Hostels</p>
+    </div>
+  </aside>
+
+  <!-- ================= RIGHT: auth panel ================= -->
+  <main class="auth-panel">
+    <div class="auth-inner">
+
+      <!-- ---------- VIEW: LOGIN ---------- -->
+      <section class="view is-active" id="view-login" aria-labelledby="login-title">
+        <h2 id="login-title">Welcome Back!</h2>
+        <p class="sub">Sign in to continue</p>
+
+        <p class="note is-good" id="login-flash" role="status" hidden></p>
+
+        <form id="login-form" novalidate>
+          <div class="field">
+            <label class="label" for="login-user">Username</label>
+            <input id="login-user" name="username" type="text" inputmode="tel"
+                   autocomplete="username" placeholder="Phone number or username"
+                   aria-describedby="login-user-err">
+            <span class="err" id="login-user-err"></span>
+          </div>
+
+          <div class="field">
+            <label class="label" for="login-pass">Password</label>
+            <input id="login-pass" name="password" type="password"
+                   autocomplete="current-password" placeholder="Enter your password"
+                   aria-describedby="login-pass-err">
+            <span class="err" id="login-pass-err"></span>
+          </div>
+
+          <div class="row-between">
+            <span></span>
+            <button type="button" class="link-sm" id="forgot-btn">Forgot Password?</button>
+          </div>
+
+          <button type="submit" class="btn-primary">Login</button>
+        </form>
+
+        <p class="note is-bad" id="login-error" role="alert" hidden></p>
+
+        <!-- <div class="demo">
+          <span>Demo login: <b>9999999999</b> / <b>123456</b></span>
+        </div> -->
+
+        <p class="foot">Don't have an account?
+          <a href="#" id="go-register">Register</a>
+        </p>
+      </section>
+
+      <!-- ---------- VIEW: REGISTER ---------- -->
+      <section class="view" id="view-register" aria-labelledby="register-title">
+        <h2 id="register-title">Create account</h2>
+        <p class="sub">Owner login for your hostels</p>
+
+        <form id="register-form" novalidate>
+          <div class="field">
+            <label class="label" for="reg-owner">Owner name</label>
+            <input id="reg-owner" name="ownerName" type="text" autocomplete="name"
+                   placeholder="Your full name" aria-describedby="reg-owner-err">
+            <span class="err" id="reg-owner-err"></span>
+          </div>
+
+          <div class="field">
+            <label class="label" for="reg-hostel">Hostel name</label>
+            <input id="reg-hostel" name="hostelName" type="text"
+                   placeholder="e.g. Sri Sai Boys Hostel" aria-describedby="reg-hostel-err">
+            <span class="err" id="reg-hostel-err"></span>
+          </div>
+
+          <div class="field">
+            <label class="label" for="reg-phone">Phone number</label>
+            <input id="reg-phone" name="phone" type="tel" inputmode="numeric" maxlength="10"
+                   autocomplete="tel-national" placeholder="10-digit mobile number"
+                   aria-describedby="reg-phone-err">
+            <span class="err" id="reg-phone-err"></span>
+          </div>
+
+          <div class="field">
+            <label class="label" for="reg-pass">Password</label>
+            <input id="reg-pass" name="password" type="password"
+                   autocomplete="new-password" placeholder="At least 6 characters"
+                   aria-describedby="reg-pass-err">
+            <span class="err" id="reg-pass-err"></span>
+          </div>
+
+          <button type="submit" class="btn-primary">Create account</button>
+        </form>
+
+        <p class="note is-bad" id="register-error" role="alert" hidden></p>
+
+        <p class="foot">Already have an account?
+          <a href="#" id="go-login">Login</a>
+        </p>
+      </section>
+
+
+
+    </div>
+  </main>
+</div>
+
+<!-- ================= APP SHELL: page 2 onwards ================= -->
+<div class="app" id="app-shell" hidden>
+
+  <header class="topbar">
+    <div class="wordmark">
+      <span class="mark" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 18 18" fill="none">
+          <path d="M2 8.2 9 2.6l7 5.6V16a.8.8 0 0 1-.8.8h-4.1v-4.3H6.9V16.8H2.8A.8.8 0 0 1 2 16V8.2Z" fill="#fff" opacity=".95"/>
+        </svg>
+      </span>
+      <span class="word">Hostel<span class="iq">IQ</span></span>
+    </div>
+
+    <div class="topbar-right">
+      <div class="select-wrap">
+        <label class="sr-only" for="hostel-select">Choose hostel</label>
+        <select id="hostel-select" class="select"></select>
+      </div>
+      <div class="owner-chip">
+        <span class="name" id="owner-name">Owner</span>
+        <button type="button" class="btn-logout" id="logout-btn">Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="tabs" id="app-tabs" aria-label="App pages">
+    <button type="button" class="tab is-on" data-tab="dashboard">Dashboard</button>
+    <button type="button" class="tab" data-tab="students">Students</button>
+    <button type="button" class="tab" data-tab="payments">Payments</button>
+    <button type="button" class="tab" data-tab="pending">Pending</button>
+  </nav>
+
+  <main class="app-main">
+
+    <!-- ---------- VIEW: DASHBOARD ---------- -->
+    <section class="view" id="view-dashboard" aria-labelledby="dash-title">
+      <div class="page-head">
+        <h2 id="dash-title">All hostels</h2>
+        <p class="sub" id="dash-sub"></p>
+      </div>
+
+      <div class="kpi-grid" id="kpi-grid"></div>
+
+      <section class="section">
+        <div class="section-head">
+          <h3>Income this month</h3>
+          <span class="hint">Rent collected</span>
+        </div>
+        <div class="panel" id="income-panel"></div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h3>Hostels</h3>
+          <div class="head-actions">
+            <span class="hint" id="hostel-count-hint"></span>
+            <button type="button" class="btn-add" id="add-hostel-btn">
+              <span class="plus" aria-hidden="true">+</span> Add hostel
+            </button>
+          </div>
+        </div>
+        <div class="hostel-grid" id="hostel-grid"></div>
+      </section>
+    </section>
+
+    <!-- ---------- VIEW: HOSTEL DETAIL ---------- -->
+    <section class="view" id="view-hostel" aria-labelledby="hd-title">
+      <button type="button" class="back-btn" id="back-btn">
+        <span aria-hidden="true">&larr;</span> Dashboard
+      </button>
+      <div class="page-head">
+        <h2 id="hd-title"></h2>
+        <p class="sub" id="hd-sub"></p>
+      </div>
+
+      <div class="hostel-actions">
+        <button type="button" class="btn-sm" id="edit-hostel-btn">Edit hostel</button>
+        <button type="button" class="btn-sm is-danger" id="delete-hostel-btn">Delete hostel</button>
+      </div>
+
+      <div class="detail-boxes" id="hd-boxes"></div>
+
+      <section class="section">
+        <div class="section-head">
+          <h3>Rooms</h3>
+          <div class="head-actions">
+            <span class="hint" id="hd-room-hint"></span>
+            <button type="button" class="btn-add" id="add-room-btn">
+              <span class="plus" aria-hidden="true">+</span> Add room
+            </button>
+          </div>
+        </div>
+        <div class="room-list" id="room-list"></div>
+      </section>
+    </section>
+
+    <!-- ---------- VIEW: STUDENTS (page 4) ---------- -->
+    <section class="view" id="view-students" aria-labelledby="students-title">
+      <div class="page-head">
+        <h2 id="students-title">Students</h2>
+        <p class="sub" id="students-sub"></p>
+      </div>
+
+      <div class="chips chips-hostel" id="hostel-chips" role="tablist" aria-label="Filter by hostel"></div>
+
+      <div class="search-wrap">
+        <span class="s-icon" aria-hidden="true">&#128269;</span>
+        <label class="sr-only" for="student-search">Search students by name</label>
+        <input id="student-search" type="search" placeholder="Search by name" autocomplete="off">
+      </div>
+
+      <div class="chips" id="student-chips" role="tablist" aria-label="Filter students">
+        <button type="button" class="chip is-on" data-filter="all" role="tab" aria-selected="true">All <span class="n" id="n-all"></span></button>
+        <button type="button" class="chip" data-filter="pending" role="tab" aria-selected="false">Pending <span class="n" id="n-pending"></span></button>
+        <button type="button" class="chip" data-filter="paid" role="tab" aria-selected="false">Paid <span class="n" id="n-paid"></span></button>
+        <button type="button" class="chip" data-filter="vacated" role="tab" aria-selected="false">Vacated <span class="n" id="n-vacated"></span></button>
+      </div>
+
+      <div class="section-head" style="margin-top:14px">
+        <h3 id="students-list-title">Students</h3>
+        <div class="head-actions">
+          <button type="button" class="btn-add" id="add-student-btn">
+            <span class="plus" aria-hidden="true">+</span> Add student
+          </button>
+        </div>
+      </div>
+      <div class="list" id="student-list"></div>
+    </section>
+
+    <!-- ---------- VIEW: STUDENT DETAIL (page 4) ---------- -->
+    <section class="view" id="view-student" aria-labelledby="sd-title">
+      <button type="button" class="back-btn" id="student-back-btn">
+        <span aria-hidden="true">&larr;</span> Students
+      </button>
+      <div class="page-head">
+        <h2 id="sd-title"></h2>
+        <p class="sub" id="sd-sub"></p>
+      </div>
+
+      <div class="st-actions">
+        <button type="button" class="btn-sm" id="edit-student-btn">Edit</button>
+        <button type="button" class="btn-sm" id="vacate-student-btn">Vacate</button>
+        <button type="button" class="btn-sm is-danger" id="delete-student-btn">Delete</button>
+      </div>
+
+      <div class="kv-grid" id="sd-grid"></div>
+
+      <section class="section">
+        <div class="section-head">
+          <h3>Payment history</h3>
+          <span class="hint" id="sd-pay-hint"></span>
+        </div>
+        <div class="list" id="sd-payments"></div>
+      </section>
+    </section>
+
+    <!-- ---------- VIEW: PAYMENTS (page 5) ---------- -->
+    <section class="view" id="view-payments" aria-labelledby="payments-title">
+      <div class="page-head">
+        <h2 id="payments-title">Payments</h2>
+        <p class="sub" id="payments-sub"></p>
+      </div>
+
+      <div class="chips" id="payment-chips" role="tablist" aria-label="Filter payments">
+        <button type="button" class="chip is-on" data-pfilter="all" role="tab" aria-selected="true">All</button>
+        <button type="button" class="chip" data-pfilter="awaiting" role="tab" aria-selected="false">Awaiting <span class="n" id="n-awaiting"></span></button>
+        <button type="button" class="chip" data-pfilter="paid" role="tab" aria-selected="false">Verified</button>
+        <button type="button" class="chip" data-pfilter="rejected" role="tab" aria-selected="false">Rejected</button>
+      </div>
+
+      <div class="section-head" style="margin-top:14px">
+        <h3>Recent payments</h3>
+        <div class="head-actions">
+          <button type="button" class="btn-add" id="add-payment-btn">
+            <span class="plus" aria-hidden="true">+</span> Record payment
+          </button>
+        </div>
+      </div>
+      <div class="list" id="payment-list"></div>
+    </section>
+
+    <!-- ---------- VIEW: PENDING RENT (page 6) ---------- -->
+    <section class="view" id="view-pending" aria-labelledby="pending-title">
+      <div class="page-head">
+        <h2 id="pending-title">Pending rent</h2>
+        <p class="sub" id="pending-sub"></p>
+      </div>
+
+      <div class="pending-head">
+        <label class="sr-only" for="pending-hostel">Filter by hostel</label>
+        <select id="pending-hostel" class="select-inline"></select>
+        <button type="button" class="btn-sm" id="copy-all-btn">Copy all pending</button>
+      </div>
+
+      <div class="panel" id="pending-summary" style="padding:0;border:0;background:none;box-shadow:none"></div>
+
+      <section class="section">
+        <div class="section-head">
+          <h3>Not fully paid</h3>
+          <span class="hint" id="pending-count-hint"></span>
+        </div>
+        <div class="list" id="pending-list"></div>
+      </section>
+
+      <div class="reminder-out" id="reminder-out" hidden></div>
+    </section>
+
+  </main>
+
+  <!-- ---------- ROOM SHEET ---------- -->
+  <div class="sheet-scrim" id="room-sheet" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <div class="sheet-head">
+        <div>
+          <h3 id="sheet-title">Room</h3>
+          <p class="sub" id="sheet-sub"></p>
+        </div>
+        <button type="button" class="sheet-close" id="sheet-close" aria-label="Close">&times;</button>
+      </div>
+      <div id="sheet-body"></div>
+      <p class="note is-bad" id="room-sheet-note" role="alert" hidden></p>
+      <div class="sheet-actions" id="room-sheet-actions">
+        <button type="button" class="btn-sm" id="edit-room-btn">Edit room</button>
+        <button type="button" class="btn-sm is-danger" id="delete-room-btn">Delete room</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ---------- FORM SHEET: add / edit hostel or room (page 3) ---------- -->
+  <div class="sheet-scrim" id="form-sheet" hidden>
+    <div class="sheet form-sheet" role="dialog" aria-modal="true" aria-labelledby="form-title">
+      <div class="sheet-head">
+        <div>
+          <h3 id="form-title">Add hostel</h3>
+          <p class="sub" id="form-sub"></p>
+        </div>
+        <button type="button" class="sheet-close" id="form-close" aria-label="Close">&times;</button>
+      </div>
+      <form id="entity-form" novalidate>
+        <div id="form-body"></div>
+        <p class="note is-bad" id="form-note" role="alert" hidden></p>
+        <div class="sheet-actions">
+          <button type="button" class="btn-ghost" id="form-cancel">Cancel</button>
+          <button type="submit" class="btn-primary" id="form-save">Add hostel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ---------- CONFIRM DIALOG: delete hostel / room (page 3) ---------- -->
+  <div class="sheet-scrim confirm-scrim" id="confirm-sheet" hidden>
+    <div class="confirm" role="alertdialog" aria-modal="true"
+         aria-labelledby="confirm-title" aria-describedby="confirm-text">
+      <div class="c-icon" aria-hidden="true">!</div>
+      <h3 id="confirm-title">Delete?</h3>
+      <p id="confirm-text"></p>
+      <div class="confirm-actions">
+        <button type="button" class="btn-ghost" id="confirm-cancel">Cancel</button>
+        <button type="button" class="btn-danger" id="confirm-ok">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ---------- TOAST (page 3) ---------- -->
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+</div>
+
+<script>
+/* ============================================================
+   HostelIQ - page 1 behaviour
+   Design shell only: accounts live in this browser's localStorage,
+   the password is stored as typed, and there is no server. Replace
+   this block with real authentication when the backend exists.
+   ============================================================ */
+(function () {
+  'use strict';
+
+  /* ---------- 1. Storage ---------- */
+  var ACCOUNTS_KEY = 'hosteliq.accounts.v1';
+  var SESSION_KEY  = 'hosteliq.session.v1';
+  var DEMO = { phone: '9999999999', password: '123456' };
+
+  function loadAccounts() {
+    try {
+      var list = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '[]');
+      return Array.isArray(list) ? list : [];
+    } catch (e) { return []; }
+  }
+  function saveAccounts(list) {
+    try { localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list)); return true; }
+    catch (e) { return false; }
+  }
+  function saveSession(account) {
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify({
+        ownerName: account.ownerName, hostelName: account.hostelName, phone: account.phone
+      }));
+    } catch (e) {}
+  }
+  function clearSession() {
+    try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+  }
+
+  /* ---------- 2. Small DOM helpers ---------- */
+  function $(id) { return document.getElementById(id); }
+  function showNote(el, text, kind) {
+    el.className = 'note' + (kind ? ' ' + kind : '');
+    el.textContent = text;
+    el.hidden = false;
+  }
+  function hideNote(el) { el.hidden = true; el.textContent = ''; }
+
+  function setErr(input, errEl, msg) {
+    if (msg) {
+      input.setAttribute('aria-invalid', 'true');
+      errEl.textContent = msg;
+      errEl.classList.add('is-on');
+    } else {
+      input.removeAttribute('aria-invalid');
+      errEl.textContent = '';
+      errEl.classList.remove('is-on');
+    }
+  }
+  function resetForm(form) {
+    form.reset();
+    Array.prototype.forEach.call(form.querySelectorAll('input'), function (input) {
+      var err = $(input.id + '-err');
+      input.removeAttribute('aria-invalid');
+      if (err) { err.textContent = ''; err.classList.remove('is-on'); }
+    });
+  }
+  function onlyDigits(v) { return String(v || '').replace(/\D/g, ''); }
+
+  /* ---------- 3. View router ----------
+     Every screen is a <section class="view" id="view-NAME">.
+     Adding page 2 = add the section, then call showView('dashboard'). */
+  function showView(name) {
+    var views = document.querySelectorAll('.view');
+    for (var i = 0; i < views.length; i++) {
+      views[i].classList.toggle('is-active', views[i].id === 'view-' + name);
+    }
+    var panel = document.querySelector('.auth-panel');
+    if (panel) { panel.scrollTop = 0; }
+  }
+
+  /* ---------- 4. Login ---------- */
+  var loginForm = $('login-form');
+  var loginUser = $('login-user');
+  var loginPass = $('login-pass');
+  var loginError = $('login-error');
+  var loginFlash = $('login-flash');
+
+  function findAccount(loginValue) {
+    var key = String(loginValue || '').trim().toLowerCase();
+    var digits = onlyDigits(loginValue);
+    var accounts = loadAccounts();
+    for (var i = 0; i < accounts.length; i++) {
+      var a = accounts[i];
+      if ((digits && a.phone === digits) || String(a.ownerName || '').toLowerCase() === key) {
+        return a;
+      }
+    }
+    return null;
+  }
+
+  function signIn(account) {
+    saveSession(account);
+    hideNote(loginError);
+    hideNote(loginFlash);
+    // the app shell (page 2+) takes over after a good sign-in
+    if (window.HostelIQApp && window.HostelIQApp.open) {
+      window.HostelIQApp.open(account);
+    } else {
+      showView('signedin');
+    }
+  }
+
+  loginForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    hideNote(loginError);
+    hideNote(loginFlash);
+
+    var u = loginUser.value.trim();
+    var p = loginPass.value;
+    var ok = true;
+
+    if (!u) { setErr(loginUser, $('login-user-err'), 'Enter your username or phone number.'); ok = false; }
+    else { setErr(loginUser, $('login-user-err'), ''); }
+
+    if (!p) { setErr(loginPass, $('login-pass-err'), 'Enter your password.'); ok = false; }
+    else { setErr(loginPass, $('login-pass-err'), ''); }
+
+    if (!ok) { (u ? loginPass : loginUser).focus(); return; }
+
+    var digits = onlyDigits(u);
+    var isDemoUser = digits === DEMO.phone;
+
+    // built-in demo account, so the page can always be opened and tested
+    if (isDemoUser && p === DEMO.password) {
+      signIn({ ownerName: 'Demo Owner', hostelName: 'Demo Hostel', phone: DEMO.phone });
+      return;
+    }
+
+    var account = findAccount(u);
+    if (account && account.password === p) { signIn(account); return; }
+
+    // point at the field that is actually wrong
+    if (isDemoUser || account) {
+      setErr(loginPass, $('login-pass-err'), 'Wrong password. Please try again.');
+      showNote(loginError, 'Wrong password. Please try again.', 'is-bad');
+      loginPass.select();
+    } else {
+      setErr(loginUser, $('login-user-err'), 'No account found with this username.');
+      showNote(loginError, 'Wrong username or password. Please try again.', 'is-bad');
+      loginUser.focus();
+    }
+  });
+
+  loginUser.addEventListener('input', function () { setErr(loginUser, $('login-user-err'), ''); });
+  loginPass.addEventListener('input', function () { setErr(loginPass, $('login-pass-err'), ''); });
+
+  $('forgot-btn').addEventListener('click', function () {
+    hideNote(loginError);
+    showNote(loginFlash,
+      'Password reset is not set up yet. For this demo sign in with 9999999999 / 123456, ' +
+      'or create your own account from Register.', '');
+    loginFlash.classList.remove('is-good');
+  });
+
+  /* ---------- 5. Register ---------- */
+  var regForm = $('register-form');
+  var regOwner = $('reg-owner');
+  var regHostel = $('reg-hostel');
+  var regPhone = $('reg-phone');
+  var regPass = $('reg-pass');
+  var regError = $('register-error');
+
+  regPhone.addEventListener('input', function () {
+    var clean = onlyDigits(regPhone.value).slice(0, 10);
+    if (clean !== regPhone.value) { regPhone.value = clean; }
+    setErr(regPhone, $('reg-phone-err'), '');
+  });
+  regOwner.addEventListener('input', function () { setErr(regOwner, $('reg-owner-err'), ''); });
+  regHostel.addEventListener('input', function () { setErr(regHostel, $('reg-hostel-err'), ''); });
+  regPass.addEventListener('input', function () { setErr(regPass, $('reg-pass-err'), ''); });
+
+  regForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    hideNote(regError);
+
+    var owner = regOwner.value.trim();
+    var hostel = regHostel.value.trim();
+    var phone = onlyDigits(regPhone.value);
+    var pass = regPass.value;
+    var ok = true;
+
+    if (!owner) { setErr(regOwner, $('reg-owner-err'), 'Enter the owner name.'); ok = false; }
+    else { setErr(regOwner, $('reg-owner-err'), ''); }
+
+    if (!hostel) { setErr(regHostel, $('reg-hostel-err'), 'Enter the hostel name.'); ok = false; }
+    else { setErr(regHostel, $('reg-hostel-err'), ''); }
+
+    if (!phone) { setErr(regPhone, $('reg-phone-err'), 'Enter the phone number.'); ok = false; }
+    else if (phone.length !== 10) { setErr(regPhone, $('reg-phone-err'), 'Phone number must be 10 digits.'); ok = false; }
+    else { setErr(regPhone, $('reg-phone-err'), ''); }
+
+    if (!pass) { setErr(regPass, $('reg-pass-err'), 'Enter a password.'); ok = false; }
+    else if (pass.length < 6) { setErr(regPass, $('reg-pass-err'), 'Password must be at least 6 characters.'); ok = false; }
+    else { setErr(regPass, $('reg-pass-err'), ''); }
+
+    if (!ok) {
+      var firstBad = regForm.querySelector('[aria-invalid="true"]');
+      if (firstBad) { firstBad.focus(); }
+      return;
+    }
+
+    if (phone === DEMO.phone) {
+      setErr(regPhone, $('reg-phone-err'), 'This number is the demo login. Use a different one.');
+      regPhone.focus();
+      return;
+    }
+
+    var accounts = loadAccounts();
+    for (var i = 0; i < accounts.length; i++) {
+      if (accounts[i].phone === phone) {
+        setErr(regPhone, $('reg-phone-err'), 'An account with this number already exists.');
+        regPhone.focus();
+        showNote(regError, 'This phone number is already registered. Sign in instead.', 'is-bad');
+        return;
+      }
+    }
+
+    accounts.push({ ownerName: owner, hostelName: hostel, phone: phone, password: pass });
+    if (!saveAccounts(accounts)) {
+      showNote(regError, 'This browser blocked local storage, so the account was not saved.', 'is-bad');
+      return;
+    }
+
+    resetForm(regForm);
+    showView('login');
+    loginUser.value = phone;
+    loginPass.value = '';
+    setErr(loginUser, $('login-user-err'), '');
+    setErr(loginPass, $('login-pass-err'), '');
+    showNote(loginFlash, 'Account created. Sign in with your phone number and password.', 'is-good');
+    loginPass.focus();
+  });
+
+  /* ---------- 6. Navigation ---------- */
+  $('go-register').addEventListener('click', function (e) {
+    e.preventDefault();
+    hideNote(loginError);
+    hideNote(loginFlash);
+    showView('register');
+    regOwner.focus();
+  });
+
+  $('go-login').addEventListener('click', function (e) {
+    e.preventDefault();
+    hideNote(regError);
+    showView('login');
+  });
+
+  /* ---------- 7. Art crop ----------
+     The illustration is drawn at 4:3. On the phone/tablet banner the frame is
+     wide and short, so the banner shows a wide crop of the same drawing
+     (both bunks + lamp + floor) instead of a zoomed-in slice. */
+  var art = $('room-art');
+  function fitRoomArt() {
+    if (!art) { return; }
+    var compact = window.matchMedia('(max-width: 900px)').matches;
+    art.setAttribute('viewBox', compact ? '0 182 800 288' : '0 0 800 600');
+  }
+  window.addEventListener('resize', fitRoomArt);
+
+  /* ---------- 8. Bridge for the app shell (page 2+) ---------- */
+  window.HostelIQ = { showView: showView, clearSession: clearSession };
+
+  /* ---------- 9. Boot ---------- */
+  fitRoomArt();
+  showView('login');
+})();
+</script>
+
+<script>
+/* ============================================================
+   PAGE 2 - DASHBOARD + HOSTEL DETAIL
+   Reads the seeded demo data from localStorage (same pattern as the
+   accounts on page 1). Rent comes from the room type, so a student's
+   due amount is their room's rent.
+
+   Layout of this block:
+     1. Data model + seed     2. Storage     3. Helpers
+     4. Dashboard render      5. Hostel detail render     6. Room sheet
+     7. Wiring                8. Boot
+   ============================================================ */
+(function () {
+  'use strict';
+
+  /* ---------- 1. Data model + seed ---------- */
+  var DATA_KEY = 'hosteliq.data.v1';
+  var SESSION_KEY = 'hosteliq.session.v1';
+
+  var TYPES = {
+    ac:     { label: 'AC Sharing',     rent: 7500 },
+    normal: { label: 'Normal Sharing', rent: 5000 }
+  };
+
+  var SEED_HOSTELS = [
+    { id: 'h1', name: 'Sri Sai Boys Hostel', area: 'Gandhipuram, Coimbatore',
+      rooms: [['101','ac',2],['102','ac',3],['103','ac',2],['104','normal',3],
+              ['105','normal',2],['201','normal',3],['202','ac',2],['203','normal',2]] },
+    { id: 'h2', name: 'Lakshmi Girls Hostel', area: 'Peelamedu, Coimbatore',
+      rooms: [['101','ac',3],['102','normal',2],['103','normal',2],['104','ac',3],
+              ['201','normal',2],['202','normal',2],['203','ac',3]] },
+    { id: 'h3', name: 'Annai Illam Hostel', area: 'Saibaba Colony, Coimbatore',
+      rooms: [['101','normal',3],['102','normal',2],['103','ac',3],
+              ['201','ac',2],['202','normal',3],['203','normal',2]] },
+    { id: 'h4', name: 'Vasantham Working Hostel', area: 'Ramanathapuram, Coimbatore',
+      rooms: [['101','normal',2],['102','normal',3],['103','ac',2],
+              ['201','ac',3],['202','normal',2],['203','normal',2]] }
+  ];
+
+  // students are placed into rooms in order, so early rooms fill first
+  var SEED_PLAN = [
+    { hostel: 'h1', count: 12 },
+    { hostel: 'h2', count: 10 },
+    { hostel: 'h3', count: 9 },
+    { hostel: 'h4', count: 8 }
+  ];
+
+  var NAMES = [
+    'Karthik R','Vignesh S','Arun Kumar','Praveen M','Sathish K','Dinesh Raj',
+    'Mohan Babu','Gokul N','Hari Prasad','Jeeva T','Manoj V','Naveen C',
+    'Priya Dharshini','Divya Bharathi','Sneha R','Kavya M','Nandhini S','Revathi K',
+    'Meena L','Anitha J','Swetha P','Deepa N','Bhuvana R','Sangeetha M',
+    'Rahul Dev','Ajith Kumar','Bala Murugan','Surya P','Kishore N','Vimal Raj',
+    'Yamuna D','Lakshmi Priya','Sandhya R','Abinaya S','Keerthana V','Monisha K',
+    'Pooja R','Ramya S','Vishnu Prasad','Aravind M'
+  ];
+
+  function buildSeed() {
+    var students = [];
+    var nameIndex = 0;
+    var seq = 1;
+
+    SEED_PLAN.forEach(function (plan) {
+      var hostel = SEED_HOSTELS.filter(function (h) { return h.id === plan.hostel; })[0];
+      var placed = 0;
+
+      for (var r = 0; r < hostel.rooms.length && placed < plan.count; r++) {
+        var room = hostel.rooms[r];
+        for (var b = 1; b <= room[2] && placed < plan.count; b++) {
+          var type = room[1];
+          var due = TYPES[type].rent;
+          var paid = due;
+
+          if (seq % 9 === 0) { paid = 0; }                                  // pending
+          else if (seq % 4 === 0) { paid = Math.round(due * 0.5 / 100) * 100; } // partial
+
+          students.push({
+            id: 's' + seq,
+            name: NAMES[nameIndex % NAMES.length],
+            hostelId: hostel.id,
+            room: room[0],
+            bed: b,
+            type: type,
+            due: due,
+            paid: paid
+          });
+
+          nameIndex++;
+          seq++;
+          placed++;
+        }
+      }
+    });
+
+    return {
+      version: 1,
+      hostels: SEED_HOSTELS.map(function (h) {
+        return {
+          id: h.id, name: h.name, area: h.area,
+          rooms: h.rooms.map(function (r) { return { no: r[0], type: r[1], beds: r[2] }; })
+        };
+      }),
+      students: students
+    };
+  }
+
+  /* ---------- 2. Storage ---------- */
+  /* Data v1 (students with a paid amount and nothing else) becomes v2:
+     students get status / join date / advance, and every paid amount
+     becomes a cash payment record so the history and the income split
+     have something real behind them. */
+  function migrate(d) {
+    var changed = false;
+    if (!d.payments) { d.payments = []; changed = true; }
+    if (!d.meta) { d.meta = { receiptSeq: 0 }; changed = true; }
+    if ((d.version || 1) < 2) {
+      var now = new Date();
+      var seq = d.meta.receiptSeq || 0;
+      var ym = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-';
+      d.students.forEach(function (s, i) {
+        if (!s.status) { s.status = 'active'; }
+        if (!s.joinDate) {
+          var j = new Date(now.getFullYear(), now.getMonth() - 2, 1 + (i % 20));
+          s.joinDate = j.getFullYear() + '-' + String(j.getMonth() + 1).padStart(2, '0') + '-' +
+            String(j.getDate()).padStart(2, '0');
+        }
+        if (s.advance === undefined) { s.advance = 0; }
+        if (s.paid > 0 && !d.payments.some(function (p) { return p.studentId === s.id; })) {
+          seq++;
+          d.payments.push({
+            id: 'p' + seq, studentId: s.id, hostelId: s.hostelId, type: s.type,
+            amount: s.paid, mode: 'cash', warden: '', ref: '', thumb: '',
+            status: 'paid',
+            at: ym + String(1 + (i % 4)).padStart(2, '0') + 'T10:' + String(i % 60).padStart(2, '0') + ':00',
+            createdAt: now.toISOString(), reason: '',
+            receiptNo: 'HIQ-' + String(seq).padStart(4, '0')
+          });
+        }
+      });
+      d.meta.receiptSeq = seq;
+      d.version = 2;
+      changed = true;
+    }
+    return changed;
+  }
+
+  function loadData() {
+    var raw;
+    try { raw = localStorage.getItem(DATA_KEY); } catch (e) { raw = null; }
+    if (raw) {
+      try {
+        var parsed = JSON.parse(raw);
+        if (parsed && parsed.hostels && parsed.students) {
+          if (migrate(parsed)) {
+            try { localStorage.setItem(DATA_KEY, JSON.stringify(parsed)); } catch (e) {}
+          }
+          return parsed;
+        }
+      } catch (e) {}
+    }
+    var seed = buildSeed();
+    migrate(seed);
+    try { localStorage.setItem(DATA_KEY, JSON.stringify(seed)); } catch (e) {}
+    return seed;
+  }
+  function saveData() {
+    try { localStorage.setItem(DATA_KEY, JSON.stringify(DB)); return true; }
+    catch (e) { return false; }
+  }
+  function loadSession() {
+    try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch (e) { return null; }
+  }
+  function clearSession() {
+    try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+  }
+
+  var DB = loadData();
+
+  /* ---------- 3. Helpers ---------- */
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function money(n) { return '\u20B9' + Number(n || 0).toLocaleString('en-IN'); }
+  function hostelById(id) {
+    for (var i = 0; i < DB.hostels.length; i++) { if (DB.hostels[i].id === id) { return DB.hostels[i]; } }
+    return null;
+  }
+  function monthLabel() {
+    return new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  }
+  function occupants(hostelId, roomNo) {
+    return DB.students.filter(function (s) {
+      return s.hostelId === hostelId && s.room === roomNo && s.status !== 'vacated';
+    });
+  }
+  function statusOf(s) {
+    if (s.paid >= s.due) { return { key: 'paid', label: 'Paid' }; }
+    return { key: 'pending', label: 'Pending' };
+  }
+
+  function statsFor(filter) {
+    var hostels = filter === 'all' ? DB.hostels : DB.hostels.filter(function (h) { return h.id === filter; });
+    var rooms = 0, beds = 0;
+    hostels.forEach(function (h) {
+      rooms += h.rooms.length;
+      h.rooms.forEach(function (r) { beds += r.beds; });
+    });
+
+    var students = 0, occupied = 0, pending = 0, incomeAc = 0, incomeNormal = 0;
+    DB.students.forEach(function (s) {
+      if (s.status === 'vacated') { return; }        // a vacated bed is free again
+      if (filter !== 'all' && s.hostelId !== filter) { return; }
+      students++;
+      occupied++;
+      var bal = Math.max(0, s.due - s.paid - (s.writtenOff || 0));
+      if (bal > 0) { pending += bal; }
+    });
+    // income is money actually collected this month (verified payments only)
+    var nowM = new Date();
+    (DB.payments || []).forEach(function (p) {
+      if (p.status !== 'paid') { return; }
+      if (filter !== 'all' && p.hostelId !== filter) { return; }
+      var d = new Date(p.at);
+      if (d.getFullYear() !== nowM.getFullYear() || d.getMonth() !== nowM.getMonth()) { return; }
+      if (p.type === 'ac') { incomeAc += p.amount; } else { incomeNormal += p.amount; }
+    });
+
+    return {
+      rooms: rooms, beds: beds, occupied: occupied, available: beds - occupied,
+      students: students, pending: pending,
+      incomeAc: incomeAc, incomeNormal: incomeNormal, incomeTotal: incomeAc + incomeNormal
+    };
+  }
+
+  /* ---------- 4. Dashboard ---------- */
+  function kpi(label, value, opts) {
+    opts = opts || {};
+    return '<div class="kpi' + (opts.money ? ' is-money' : '') + (opts.warn ? ' is-warn' : '') + '">' +
+             '<div class="k-label">' + esc(label) + '</div>' +
+             '<div class="k-value">' + value + '</div>' +
+           '</div>';
+  }
+
+  function renderDashboard() {
+    var filter = $('hostel-select').value || 'all';
+    if (filter !== 'all' && !hostelById(filter)) { filter = 'all'; $('hostel-select').value = 'all'; }
+    var stats = statsFor(filter);
+    var hostel = filter === 'all' ? null : hostelById(filter);
+
+    $('dash-title').textContent = hostel ? hostel.name : 'All hostels';
+    $('dash-sub').textContent = (hostel ? hostel.area + ' \u00B7 ' : DB.hostels.length + ' hostels \u00B7 ') + monthLabel();
+
+    $('kpi-grid').innerHTML =
+      kpi('Total rooms', stats.rooms) +
+      kpi('Total beds', stats.beds) +
+      kpi('Occupied beds', stats.occupied) +
+      kpi('Available beds', stats.available) +
+      kpi('Total students', stats.students) +
+      kpi('Pending payments', money(stats.pending), { money: true, warn: stats.pending > 0 });
+
+    // income split by room type
+    var max = Math.max(stats.incomeAc, stats.incomeNormal, 1);
+    $('income-panel').innerHTML =
+      '<div class="income-row">' +
+        '<span class="i-label">AC rooms</span>' +
+        '<span class="i-bar"><span style="width:' + Math.round(stats.incomeAc / max * 100) + '%;background:var(--purple-500)"></span></span>' +
+        '<span class="i-amt">' + money(stats.incomeAc) + '</span>' +
+      '</div>' +
+      '<div class="income-row">' +
+        '<span class="i-label">Normal rooms</span>' +
+        '<span class="i-bar"><span style="width:' + Math.round(stats.incomeNormal / max * 100) + '%;background:#3fb27f"></span></span>' +
+        '<span class="i-amt">' + money(stats.incomeNormal) + '</span>' +
+      '</div>' +
+      '';   // no combined total row: AC and Normal are shown separately
+
+    // hostel cards
+    var list = filter === 'all' ? DB.hostels : [hostel];
+    $('hostel-count-hint').textContent = list.length + (list.length === 1 ? ' hostel' : ' hostels');
+
+    $('hostel-grid').innerHTML = !list.length ? (window.HostelIQUI ? window.HostelIQUI.hostelsEmpty() : '') : list.map(function (h) {
+      var st = statsFor(h.id);
+      return '<button type="button" class="hostel-card" data-hostel="' + esc(h.id) + '">' +
+        '<div class="hc-top">' +
+          '<div>' +
+            '<div class="hc-name">' + esc(h.name) + '</div>' +
+            '<div class="hc-area">' + esc(h.area) + '</div>' +
+          '</div>' +
+          '<span class="chev" aria-hidden="true">&rsaquo;</span>' +
+        '</div>' +
+        '<div class="hc-meta">' +
+          '<span><b>' + st.available + '</b> / ' + st.beds + ' beds free</span>' +
+          '<span><b>' + st.students + '</b> students</span>' +
+          '<span>Pending <b>' + money(st.pending) + '</b></span>' +
+        '</div>' +
+      '</button>';
+    }).join('');
+  }
+
+  /* ---------- 5. Hostel detail ---------- */
+  var openHostelId = null;
+  var openRoomNo = null;
+
+  function renderHostel(id) {
+    var h = hostelById(id);
+    if (!h) { return; }
+    openHostelId = id;
+
+    var st = statsFor(id);
+    $('hd-title').textContent = h.name;
+    $('hd-sub').textContent = h.area + (h.phone ? ' \u00B7 ' + h.phone : '') + ' \u00B7 ' + monthLabel();
+
+    $('hd-boxes').innerHTML =
+      kpi('Total rooms', st.rooms) +
+      kpi('Total beds', st.beds) +
+      kpi('Occupied beds', st.occupied) +
+      kpi('Available beds', st.available);
+
+    $('hd-room-hint').textContent = h.rooms.length + ' rooms';
+
+    $('room-list').innerHTML = !h.rooms.length ? (window.HostelIQUI ? window.HostelIQUI.roomsEmpty() : '') : h.rooms.map(function (r) {
+      var occ = occupants(id, r.no);
+      var free = r.beds - occ.length;
+      return '<button type="button" class="room-row" data-room="' + esc(r.no) + '">' +
+        '<span class="room-no">' + esc(r.no) + '</span>' +
+        '<span class="room-mid">' +
+          '<span class="pill ' + r.type + '">' + TYPES[r.type].label + '</span>' +
+          '<span class="room-free' + (free === 0 ? ' is-full' : '') + '">' + free + ' / ' + r.beds + ' free</span>' +
+        '</span>' +
+        '<span class="room-count">' + occ.length + (occ.length === 1 ? ' student' : ' students') + '</span>' +
+        '<span class="chev" aria-hidden="true">&rsaquo;</span>' +
+      '</button>';
+    }).join('');
+  }
+
+  /* ---------- 6. Room sheet ---------- */
+  function openRoom(roomNo) {
+    var h = hostelById(openHostelId);
+    if (!h) { return; }
+    var room = h.rooms.filter(function (r) { return r.no === roomNo; })[0];
+    if (!room) { return; }
+
+    var occ = occupants(h.id, room.no);
+    var freeBeds = [];
+    for (var b = 1; b <= room.beds; b++) {
+      if (!occ.some(function (s) { return s.bed === b; })) { freeBeds.push(b); }
+    }
+
+    openRoomNo = room.no;
+    $('sheet-title').textContent = 'Room ' + room.no;
+    $('sheet-sub').textContent = h.name + ' \u00B7 ' + TYPES[room.type].label +
+      ' \u00B7 ' + money(TYPES[room.type].rent) + ' / month';
+
+    var rows = occ.map(function (s) {
+      var status = statusOf(s);
+      var note = status.key === 'paid' ? 'Paid' : 'Pending ' + money(s.due - s.paid);
+      return '<div class="occ">' +
+        '<div>' +
+          '<div class="who">' + esc(s.name) + '</div>' +
+          '<div class="bed">Bed ' + s.bed + ' \u00B7 ' + note + '</div>' +
+        '</div>' +
+        '<span class="pill ' + status.key + '">' + status.label + '</span>' +
+      '</div>';
+    }).join('');
+
+    var free = freeBeds.map(function (b) {
+      return '<div class="free-row">Bed ' + b + ' \u00B7 free</div>';
+    }).join('');
+
+    $('sheet-body').innerHTML =
+      (rows || '<div class="free-row" style="border-top:0">No students in this room yet.</div>') +
+      free;
+
+    $('room-sheet').hidden = false;
+    $('sheet-close').focus();
+  }
+
+  function closeSheet() {
+    $('room-sheet').hidden = true;
+    openRoomNo = null;
+  }
+
+  /* ---------- 7. Wiring ---------- */
+  function showAppView(name) {
+    var views = document.querySelectorAll('#app-shell .view');
+    for (var i = 0; i < views.length; i++) {
+      views[i].classList.toggle('is-active', views[i].id === 'view-' + name);
+    }
+    window.scrollTo(0, 0);
+  }
+
+  function fillSelector() {
+    var select = $('hostel-select');
+    select.innerHTML = '<option value="all">All hostels</option>' +
+      DB.hostels.map(function (h) {
+        return '<option value="' + esc(h.id) + '">' + esc(h.name) + '</option>';
+      }).join('');
+  }
+
+  function openApp(account) {
+    var session = account || loadSession() || {};
+    $('owner-name').textContent = session.ownerName || 'Owner';
+    $('auth-shell').hidden = true;
+    $('app-shell').hidden = false;
+    fillSelector();
+    $('hostel-select').value = 'all';
+    renderDashboard();
+    showAppView('dashboard');
+  }
+
+  function closeApp() {
+    closeSheet();
+    $('app-shell').hidden = true;
+    $('auth-shell').hidden = false;
+  }
+
+  // expose the app to page 1 (its login calls this after a good sign-in)
+  window.HostelIQApp = { open: openApp };
+
+  $('hostel-select').addEventListener('change', function () {
+    renderDashboard();
+    showAppView('dashboard');
+  });
+
+  $('hostel-grid').addEventListener('click', function (e) {
+    var card = e.target.closest('[data-hostel]');
+    if (!card) { return; }
+    renderHostel(card.getAttribute('data-hostel'));
+    showAppView('hostel');
+  });
+
+  $('back-btn').addEventListener('click', function () {
+    showAppView('dashboard');
+    renderDashboard();
+  });
+
+  $('room-list').addEventListener('click', function (e) {
+    var row = e.target.closest('[data-room]');
+    if (!row) { return; }
+    openRoom(row.getAttribute('data-room'));
+  });
+
+  $('sheet-close').addEventListener('click', closeSheet);
+  $('room-sheet').addEventListener('click', function (e) {
+    if (e.target === $('room-sheet')) { closeSheet(); }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !$('room-sheet').hidden) { closeSheet(); }
+  });
+
+  $('logout-btn').addEventListener('click', function () {
+    clearSession();
+    closeApp();
+    if (window.HostelIQ && window.HostelIQ.showView) { window.HostelIQ.showView('login'); }
+    var pass = $('login-pass');
+    if (pass) { pass.value = ''; }
+  });
+
+  /* ---------- 8. Store bridge for page 3 ----------
+     Page 3 (manage hostels & rooms) writes through these, so the data,
+     the selector, the dashboard and the hostel detail stay in step. */
+  window.HostelIQStore = {
+    db: function () { return DB; },
+    save: saveData,
+    types: TYPES,
+    statsFor: statsFor,
+    hostelById: hostelById,
+    occupants: occupants,
+    money: money,
+    fillSelector: fillSelector,
+    renderDashboard: renderDashboard,
+    renderHostel: renderHostel,
+    showAppView: showAppView,
+    currentHostel: function () { return openHostelId; },
+    currentRoom: function () { return openRoomNo; }
+  };
+
+  /* ---------- 9. Boot ----------
+     The app always opens on the login page (page 1), even if a session is
+     still stored: the owner asked to see her login screen every time. The
+     session is kept only so "Log out" can clear it - all data lives in
+     hosteliq.data.v1 and is untouched. */
+  (function boot() {
+    var shell = $('auth-shell');
+    if (shell) { shell.hidden = false; }
+    if ($('app-shell')) { $('app-shell').hidden = true; }
+    if (window.HostelIQ && window.HostelIQ.showView) { window.HostelIQ.showView('login'); }
+  })();
+})();
+</script>
+
+<script>
+/* ============================================================
+   PAGE 3 - MANAGE HOSTELS & ROOMS
+   Owner can add, edit and delete hostels and rooms. Every change
+   writes straight back to localStorage (hosteliq.data.v1) through
+   the page 2 store, then re-renders the dashboard / hostel detail
+   so the KPIs, income panel, hostel cards and selector stay true.
+
+   Layout of this block:
+     1. Store bridge + helpers      2. Form sheet (hostel / room)
+     3. Save + validate             4. Delete + confirm
+     5. Empty states                6. Wiring + boot
+   ============================================================ */
+(function () {
+  'use strict';
+
+  var S = window.HostelIQStore;
+  if (!S) { return; }
+
+  /* ---------- 1. Store bridge + helpers ---------- */
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function db() { return S.db(); }
+  function byId(id) { return S.hostelById(id); }
+  function digits(v) { return String(v || '').replace(/\D/g, ''); }
+  function newHostelId() {
+    var n = 0, id;
+    do { n++; id = 'h' + n; } while (byId(id));
+    return id;
+  }
+
+  var toastTimer = null;
+  function toast(msg) {
+    var t = $('toast');
+    t.innerHTML = '<span class="tick" aria-hidden="true">\u2713</span>' + esc(msg);
+    t.hidden = false;
+    t.classList.add('is-on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      t.classList.remove('is-on');
+      t.hidden = true;
+    }, 2800);
+  }
+
+  function setErr(input, errId, msg) {
+    var errEl = $(errId);
+    if (!input || !errEl) { return; }
+    if (msg) {
+      input.setAttribute('aria-invalid', 'true');
+      errEl.textContent = msg;
+      errEl.classList.add('is-on');
+    } else {
+      input.removeAttribute('aria-invalid');
+      errEl.textContent = '';
+      errEl.classList.remove('is-on');
+    }
+  }
+
+  /* ---------- 2. Form sheet ---------- */
+  var formState = { kind: 'hostel', hostelId: null, roomNo: null };
+  var customSubmit = null;
+  var lastFocus = null;
+
+  function openFormSheet() {
+    $('form-sheet').hidden = false;
+    var first = $('form-body').querySelector('input, button');
+    if (first) { first.focus(); }
+  }
+  function closeFormSheet() {
+    $('form-sheet').hidden = true;
+    $('form-note').hidden = true;
+    $('form-note').textContent = '';
+    formState = { kind: 'hostel', hostelId: null, roomNo: null };
+    customSubmit = null;
+    if (lastFocus && lastFocus.focus) { lastFocus.focus(); }
+  }
+
+  function hostelField(id, label, placeholder, value, opts) {
+    opts = opts || {};
+    return '<div class="field">' +
+      '<label class="label" for="' + id + '">' + label + '</label>' +
+      '<input id="' + id + '" type="' + (opts.tel ? 'tel' : 'text') + '"' +
+        (opts.tel ? ' inputmode="numeric" maxlength="10"' : ' autocomplete="off"') +
+        ' placeholder="' + esc(placeholder) + '" value="' + esc(value || '') + '">' +
+      '<span class="err" id="' + id + '-err"></span>' +
+    '</div>';
+  }
+
+  function openHostelForm(hostelId) {
+    var h = hostelId ? byId(hostelId) : null;
+    formState = { kind: 'hostel', hostelId: h ? h.id : null, roomNo: null };
+
+    $('form-title').textContent = h ? 'Edit hostel' : 'Add hostel';
+    $('form-sub').textContent = h
+      ? 'Changes show everywhere this hostel appears.'
+      : 'It starts empty - you add rooms next.';
+    $('form-save').textContent = h ? 'Save changes' : 'Add hostel';
+
+    $('form-body').innerHTML =
+      hostelField('f-name', 'Hostel name <span class="req">*</span>', 'e.g. Sri Sai Boys Hostel', h && h.name) +
+      hostelField('f-area', 'Area / location <span class="req">*</span>', 'e.g. Gandhipuram, Coimbatore', h && h.area) +
+      hostelField('f-phone', 'Phone <span class="opt">(optional)</span>', '10-digit mobile number', h && h.phone, { tel: true });
+
+    openFormSheet();
+  }
+
+  function openRoomForm(hostelId, roomNo) {
+    var h = byId(hostelId);
+    if (!h) { return; }
+    var room = roomNo ? h.rooms.filter(function (r) { return r.no === roomNo; })[0] : null;
+    formState = { kind: 'room', hostelId: h.id, roomNo: room ? room.no : null };
+
+    $('form-title').textContent = room ? 'Edit room ' + room.no : 'Add room';
+    $('form-sub').textContent = h.name;
+    $('form-save').textContent = room ? 'Save changes' : 'Add room';
+
+    var type = room ? room.type : 'ac';
+    var seg = Object.keys(S.types).map(function (key) {
+      var t = S.types[key];
+      return '<button type="button" class="seg-btn' + (key === type ? ' is-on' : '') + '"' +
+        ' role="radio" aria-checked="' + (key === type ? 'true' : 'false') + '" data-type="' + esc(key) + '">' +
+        '<span class="s-name">' + esc(t.label) + '</span>' +
+        '<span class="s-rent">' + esc(S.money(t.rent)) + ' / month</span>' +
+      '</button>';
+    }).join('');
+
+    $('form-body').innerHTML =
+      '<div class="field">' +
+        '<label class="label" for="f-room-no">Room number <span class="req">*</span></label>' +
+        '<input id="f-room-no" type="text" maxlength="8" autocomplete="off" placeholder="e.g. 105" value="' + esc(room ? room.no : '') + '">' +
+        '<span class="err" id="f-room-no-err"></span>' +
+      '</div>' +
+      '<div class="field field-wide">' +
+        '<span class="label" id="f-type-label">Room type</span>' +
+        '<div class="seg" role="radiogroup" aria-labelledby="f-type-label" id="f-type">' + seg + '</div>' +
+        '<span class="seg-note">Rent comes from the room type - no need to type it.</span>' +
+      '</div>' +
+      '<div class="field">' +
+        '<label class="label" for="f-beds">Number of beds <span class="req">*</span></label>' +
+        '<input id="f-beds" type="number" min="1" max="10" step="1" inputmode="numeric" placeholder="1 - 10" value="' + (room ? room.beds : 2) + '">' +
+        '<span class="err" id="f-beds-err"></span>' +
+      '</div>';
+
+    openFormSheet();
+  }
+
+  /* ---------- 3. Save + validate ---------- */
+  function selectedType() {
+    var on = $('f-type') ? $('f-type').querySelector('.seg-btn.is-on') : null;
+    return on ? on.getAttribute('data-type') : 'ac';
+  }
+
+  function saveHostel() {
+    var nameEl = $('f-name'), areaEl = $('f-area'), phoneEl = $('f-phone');
+    var name = nameEl.value.trim();
+    var area = areaEl.value.trim();
+    var phone = digits(phoneEl.value);
+    var ok = true;
+
+    if (!name) { setErr(nameEl, 'f-name-err', 'Enter the hostel name.'); ok = false; }
+    else { setErr(nameEl, 'f-name-err', ''); }
+
+    if (!area) { setErr(areaEl, 'f-area-err', 'Enter the area or location.'); ok = false; }
+    else { setErr(areaEl, 'f-area-err', ''); }
+
+    if (phone && phone.length !== 10) {
+      setErr(phoneEl, 'f-phone-err', 'Phone number must be 10 digits.'); ok = false;
+    } else { setErr(phoneEl, 'f-phone-err', ''); }
+
+    if (!ok) {
+      var bad = $('form-body').querySelector('[aria-invalid="true"]');
+      if (bad) { bad.focus(); }
+      return;
+    }
+
+    var editing = formState.hostelId ? byId(formState.hostelId) : null;
+    var id, verb;
+
+    if (editing) {
+      editing.name = name;
+      editing.area = area;
+      if (phone) { editing.phone = phone; } else { delete editing.phone; }
+      id = editing.id;
+      verb = 'Hostel updated';
+    } else {
+      id = newHostelId();
+      var fresh = { id: id, name: name, area: area, rooms: [] };
+      if (phone) { fresh.phone = phone; }
+      db().hostels.push(fresh);
+      verb = 'Hostel added';
+    }
+
+    if (!S.save()) {
+      showFormNote('This browser blocked local storage, so the change was not saved.');
+      return;
+    }
+
+    S.fillSelector();
+    $('hostel-select').value = 'all';
+    S.renderDashboard();
+    // editing from the hostel detail: refresh that screen too
+    if (editing && $('view-hostel').classList.contains('is-active')) { S.renderHostel(id); }
+    closeFormSheet();
+    toast(verb + ': ' + name);
+
+    var card = document.querySelector('[data-hostel="' + id + '"]');
+    if (card) {
+      card.classList.add('is-new');
+      setTimeout(function () { card.classList.remove('is-new'); }, 1600);
+    }
+  }
+
+  function saveRoom() {
+    var h = byId(formState.hostelId);
+    if (!h) { return; }
+    var noEl = $('f-room-no'), bedsEl = $('f-beds');
+    var no = noEl.value.trim().replace(/\s+/g, ' ');
+    var beds = parseInt(bedsEl.value, 10);
+    var type = selectedType();
+    var editing = formState.roomNo
+      ? h.rooms.filter(function (r) { return r.no === formState.roomNo; })[0]
+      : null;
+    var ok = true;
+
+    if (!no) { setErr(noEl, 'f-room-no-err', 'Enter the room number.'); ok = false; }
+    else {
+      var clash = h.rooms.some(function (r) {
+        return r.no.toLowerCase() === no.toLowerCase() && r.no !== formState.roomNo;
+      });
+      if (clash) {
+        setErr(noEl, 'f-room-no-err', 'Room ' + no + ' already exists in this hostel. Use a different number.');
+        ok = false;
+      } else { setErr(noEl, 'f-room-no-err', ''); }
+    }
+
+    if (!beds || beds < 1 || beds > 10) {
+      setErr(bedsEl, 'f-beds-err', 'Beds must be a whole number from 1 to 10.');
+      ok = false;
+    } else if (editing) {
+      var inRoom = S.occupants(h.id, editing.no).length;
+      if (beds < inRoom) {
+        setErr(bedsEl, 'f-beds-err', inRoom + ' students are in this room, so it needs at least ' + inRoom + ' beds.');
+        ok = false;
+      } else { setErr(bedsEl, 'f-beds-err', ''); }
+    } else { setErr(bedsEl, 'f-beds-err', ''); }
+
+    if (!ok) {
+      var bad = $('form-body').querySelector('[aria-invalid="true"]');
+      if (bad) { bad.focus(); }
+      return;
+    }
+
+    if (editing) {
+      if (editing.no !== no) {
+        // students point at the room by number, so move them with it
+        db().students.forEach(function (s) {
+          if (s.hostelId === h.id && s.room === editing.no) { s.room = no; }
+        });
+        editing.no = no;
+      }
+      editing.type = type;
+      editing.beds = beds;
+    } else {
+      h.rooms.push({ no: no, type: type, beds: beds });
+    }
+
+    if (!S.save()) {
+      showFormNote('This browser blocked local storage, so the change was not saved.');
+      return;
+    }
+
+    S.renderHostel(h.id);
+    closeFormSheet();
+    toast(editing ? 'Room ' + no + ' updated' : 'Room ' + no + ' added - ' + beds + ' beds free');
+  }
+
+  function showFormNote(msg) {
+    var el = $('form-note');
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  /* ---------- 4. Delete + confirm ---------- */
+  var confirmCb = null;
+
+  function askConfirm(opts) {
+    $('confirm-title').textContent = opts.title;
+    $('confirm-text').innerHTML = opts.text;
+    $('confirm-ok').textContent = opts.ok;
+    confirmCb = opts.onOk;
+    lastFocus = document.activeElement;
+    $('confirm-sheet').hidden = false;
+    $('confirm-cancel').focus();
+  }
+  function closeConfirm() {
+    $('confirm-sheet').hidden = true;
+    confirmCb = null;
+    if (lastFocus && lastFocus.focus) { lastFocus.focus(); }
+  }
+
+  function deleteHostel(id) {
+    var h = byId(id);
+    if (!h) { return; }
+    var students = db().students.filter(function (s) { return s.hostelId === id; }).length;
+    var rooms = h.rooms.length;
+
+    var parts = [];
+    if (rooms) { parts.push('<b>' + rooms + ' room' + (rooms === 1 ? '' : 's') + '</b>'); }
+    if (students) { parts.push('<b>' + students + ' student' + (students === 1 ? '' : 's') + '</b>'); }
+    var text = parts.length
+      ? 'Its ' + parts.join(' and ') + ' will be deleted too. This cannot be undone.'
+      : 'It has no rooms or students yet. This cannot be undone.';
+
+    askConfirm({
+      title: 'Delete ' + h.name + '?',
+      text: text,
+      ok: 'Delete hostel',
+      onOk: function () {
+        db().hostels = db().hostels.filter(function (x) { return x.id !== id; });
+        db().students = db().students.filter(function (s) { return s.hostelId !== id; });
+        if (db().payments) { db().payments = db().payments.filter(function (p) { return p.hostelId !== id; }); }
+        S.save();
+        S.fillSelector();
+        $('hostel-select').value = 'all';
+        S.renderDashboard();
+        S.showAppView('dashboard');
+        toast('Hostel deleted');
+      }
+    });
+  }
+
+  function deleteRoom(hostelId, roomNo) {
+    var h = byId(hostelId);
+    if (!h) { return; }
+    var room = h.rooms.filter(function (r) { return r.no === roomNo; })[0];
+    if (!room) { return; }
+    var inRoom = S.occupants(h.id, room.no).length;
+
+    if (inRoom) {
+      var note = $('room-sheet-note');
+      note.textContent = inRoom + (inRoom === 1 ? ' student is' : ' students are') +
+        ' still in this room. Move them out first, then delete the room.';
+      note.hidden = false;
+      return;
+    }
+
+    askConfirm({
+      title: 'Delete room ' + room.no + '?',
+      text: 'The room and its <b>' + room.beds + ' bed' + (room.beds === 1 ? '' : 's') + '</b> will be removed. It has no students.',
+      ok: 'Delete room',
+      onOk: function () {
+        h.rooms = h.rooms.filter(function (r) { return r.no !== room.no; });
+        S.save();
+        $('room-sheet').hidden = true;
+        S.renderHostel(h.id);
+        toast('Room ' + room.no + ' deleted');
+      }
+    });
+  }
+
+  /* ---------- 5. Empty states (used by page 2's renderers) ---------- */
+  window.HostelIQUI = {
+    hostelsEmpty: function () {
+      return '<div class="empty">' +
+        '<div class="e-icon" aria-hidden="true">\uD83C\uDFE0</div>' +
+        '<h4>No hostels yet</h4>' +
+        '<p>Add your first hostel to start tracking rooms, beds and rent.</p>' +
+        '<button type="button" class="btn-add" data-add-hostel="1"><span class="plus" aria-hidden="true">+</span> Add hostel</button>' +
+      '</div>';
+    },
+    roomsEmpty: function () {
+      return '<div class="empty">' +
+        '<div class="e-icon" aria-hidden="true">\uD83D\uDECF</div>' +
+        '<h4>No rooms yet</h4>' +
+        '<p>Add the first room - room number, type and how many beds it has.</p>' +
+        '<button type="button" class="btn-add" data-add-room="1"><span class="plus" aria-hidden="true">+</span> Add room</button>' +
+      '</div>';
+    }
+  };
+
+  /* ---------- 5b. Shared UI for the later pages ----------
+     Pages 4-6 (students, payments, pending) reuse this one form sheet,
+     the confirm dialog and the toast, so the look stays identical. */
+  window.HostelIQForm = {
+    open: function (opts) {
+      formState = { kind: 'custom', hostelId: null, roomNo: null };
+      customSubmit = opts.onSubmit || null;
+      $('form-title').textContent = opts.title || '';
+      $('form-sub').textContent = opts.sub || '';
+      $('form-save').textContent = opts.saveLabel || 'Save';
+      $('form-body').innerHTML = opts.body || '';
+      $('form-note').hidden = true;
+      $('form-note').textContent = '';
+      lastFocus = document.activeElement;
+      openFormSheet();
+      if (opts.onOpen) { opts.onOpen(); }
+    },
+    close: closeFormSheet,
+    note: showFormNote,
+    hideNote: function () { $('form-note').hidden = true; $('form-note').textContent = ''; },
+    setErr: setErr,
+    isOpen: function () { return !$('form-sheet').hidden; }
+  };
+  window.HostelIQConfirm = askConfirm;
+  window.HostelIQToast = toast;
+
+  /* ---------- 6. Wiring ---------- */
+  $('add-hostel-btn').addEventListener('click', function () {
+    lastFocus = this;
+    openHostelForm(null);
+  });
+  $('hostel-grid').addEventListener('click', function (e) {
+    if (e.target.closest('[data-add-hostel]')) { openHostelForm(null); }
+  });
+
+  $('add-room-btn').addEventListener('click', function () {
+    lastFocus = this;
+    openRoomForm(S.currentHostel(), null);
+  });
+  $('room-list').addEventListener('click', function (e) {
+    $('room-sheet-note').hidden = true;
+    if (e.target.closest('[data-add-room]')) { openRoomForm(S.currentHostel(), null); }
+  });
+
+  $('edit-hostel-btn').addEventListener('click', function () {
+    lastFocus = this;
+    openHostelForm(S.currentHostel());
+  });
+  $('delete-hostel-btn').addEventListener('click', function () {
+    deleteHostel(S.currentHostel());
+  });
+
+  $('edit-room-btn').addEventListener('click', function () {
+    var hostelId = S.currentHostel(), roomNo = S.currentRoom();
+    $('room-sheet').hidden = true;
+    openRoomForm(hostelId, roomNo);
+  });
+  $('delete-room-btn').addEventListener('click', function () {
+    deleteRoom(S.currentHostel(), S.currentRoom());
+  });
+
+  $('entity-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (formState.kind === 'custom') { if (customSubmit) { customSubmit(); } return; }
+    if (formState.kind === 'hostel') { saveHostel(); } else { saveRoom(); }
+  });
+
+  $('form-close').addEventListener('click', closeFormSheet);
+  $('form-cancel').addEventListener('click', closeFormSheet);
+  $('form-sheet').addEventListener('click', function (e) {
+    if (e.target === $('form-sheet')) { closeFormSheet(); }
+  });
+
+  $('confirm-cancel').addEventListener('click', closeConfirm);
+  $('confirm-ok').addEventListener('click', function () {
+    var cb = confirmCb;
+    closeConfirm();
+    if (cb) { cb(); }
+  });
+  $('confirm-sheet').addEventListener('click', function (e) {
+    if (e.target === $('confirm-sheet')) { closeConfirm(); }
+  });
+
+  // live validation clearing + the room type picker
+  $('form-body').addEventListener('input', function (e) {
+    var t = e.target;
+    if (t.id === 'f-phone') {
+      var clean = digits(t.value).slice(0, 10);
+      if (clean !== t.value) { t.value = clean; }
+    }
+    if (t.id === 'f-name') { setErr(t, 'f-name-err', ''); }
+    if (t.id === 'f-area') { setErr(t, 'f-area-err', ''); }
+    if (t.id === 'f-phone') { setErr(t, 'f-phone-err', ''); }
+    if (t.id === 'f-room-no') { setErr(t, 'f-room-no-err', ''); }
+    if (t.id === 'f-beds') { setErr(t, 'f-beds-err', ''); }
+  });
+  $('form-body').addEventListener('click', function (e) {
+    var btn = e.target.closest('.seg-btn');
+    if (!btn || !$('f-type')) { return; }
+    Array.prototype.forEach.call($('f-type').querySelectorAll('.seg-btn'), function (b) {
+      var on = b === btn;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') { return; }
+    if (!$('confirm-sheet').hidden) { closeConfirm(); return; }
+    if (!$('form-sheet').hidden) { closeFormSheet(); }
+  });
+
+  // page 2 may have rendered before this block loaded: redo the render once
+  if (!$('app-shell').hidden) {
+    S.fillSelector();
+    S.renderDashboard();
+  }
+})();
+
+</script>
+
+<script>
+/* ============================================================
+   PAGE 4 - STUDENTS
+   List (search + All / Pending / Paid / Vacated), add, edit,
+   vacate, delete, and the student detail with payment history.
+   Data model v2 lives in the same localStorage key as pages 2-3:
+     students[]: id, name, phone, hostelId, room, bed, type, due, paid,
+                 joinDate, advance, status ('active' | 'vacated'),
+                 vacateDate, writtenOff
+     payments[]: id, studentId, hostelId, type, amount, mode, warden,
+                 ref, thumb, status ('paid' | 'awaiting' | 'rejected'),
+                 receiptNo, at (ISO), createdAt, reason
+   A bed is occupied only by an ACTIVE student, so vacating frees it.
+   ============================================================ */
+(function () {
+  'use strict';
+
+  var S = window.HostelIQStore;
+  if (!S) { return; }
+
+  /* ---------- 1. Helpers ---------- */
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function db() { return S.db(); }
+  function money(n) { return S.money(n); }
+  function digits(v) { return String(v || '').replace(/\D/g, ''); }
+  function todayISO() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function prettyDate(iso) {
+    if (!iso) { return ''; }
+    var d = new Date(iso + (iso.length === 10 ? 'T00:00:00' : ''));
+    if (isNaN(d.getTime())) { return iso; }
+    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+  function prettyTime(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) { return ''; }
+    return d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  }
+  function sameMonth(iso, ref) {
+    var d = new Date(iso), r = ref || new Date();
+    return d.getFullYear() === r.getFullYear() && d.getMonth() === r.getMonth();
+  }
+  function monthName() { return new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }); }
+
+  function activeStudents() {
+    return db().students.filter(function (s) { return s.status !== 'vacated'; });
+  }
+  function balanceOf(s) {
+    return Math.max(0, (s.due || 0) - (s.paid || 0) - (s.writtenOff || 0));
+  }
+  function statusOf(s) {
+    if (s.status === 'vacated') { return { key: 'vacated', label: 'Vacated' }; }
+    return balanceOf(s) > 0 ? { key: 'pending', label: 'Pending' } : { key: 'paid', label: 'Paid' };
+  }
+  function hostelName(id) {
+    var h = S.hostelById(id);
+    return h ? h.name : 'Hostel removed';
+  }
+  function roomOf(s) {
+    var h = S.hostelById(s.hostelId);
+    if (!h) { return null; }
+    return h.rooms.filter(function (r) { return r.no === s.room; })[0] || null;
+  }
+  function newStudentId() {
+    var n = 0, id;
+    do { n++; id = 's' + n; } while (db().students.some(function (s) { return s.id === id; }));
+    return id;
+  }
+
+  /* paid is always the sum of this month's verified payments */
+  function recalcPaid(studentId) {
+    var s = db().students.filter(function (x) { return x.id === studentId; })[0];
+    if (!s) { return; }
+    s.paid = db().payments.reduce(function (sum, p) {
+      return (p.studentId === studentId && p.status === 'paid' && sameMonth(p.at)) ? sum + p.amount : sum;
+    }, 0);
+  }
+  S.recalcPaid = recalcPaid;
+
+  function freeBeds(hostelId, roomNo) {
+    var h = S.hostelById(hostelId);
+    if (!h) { return []; }
+    var room = h.rooms.filter(function (r) { return r.no === roomNo; })[0];
+    if (!room) { return []; }
+    var taken = activeStudents().filter(function (s) {
+      return s.hostelId === hostelId && s.room === roomNo;
+    }).map(function (s) { return s.bed; });
+    var out = [];
+    for (var b = 1; b <= room.beds; b++) { if (taken.indexOf(b) === -1) { out.push(b); } }
+    return out;
+  }
+  S.freeBeds = freeBeds;
+  S.balanceOf = balanceOf;
+
+  /* ---------- 2. List ---------- */
+  var filter = 'all';
+  var search = '';
+  var studentsHostel = 'all';   // the hostel chip: 'all' or a hostel id
+
+  function scoped() {
+    return db().students.filter(function (s) {
+      return studentsHostel === 'all' || s.hostelId === studentsHostel;
+    });
+  }
+
+  function counts() {
+    var all = scoped().filter(function (s) { return s.status !== 'vacated'; });
+    return {
+      all: all.length,
+      pending: all.filter(function (s) { return balanceOf(s) > 0; }).length,
+      paid: all.filter(function (s) { return balanceOf(s) === 0; }).length,
+      vacated: scoped().filter(function (s) { return s.status === 'vacated'; }).length
+    };
+  }
+
+  /* "Sri Sai Boys Hostel" reads as "Sri Sai Boys" on a chip */
+  function chipName(name) {
+    return String(name || '').replace(/\s+hostel$/i, '');
+  }
+
+  function renderHostelChips() {
+    if (studentsHostel !== 'all' && !S.hostelById(studentsHostel)) { studentsHostel = 'all'; }
+    var total = db().students.filter(function (s) { return s.status !== 'vacated'; }).length;
+    var html = '<button type="button" class="chip' + (studentsHostel === 'all' ? ' is-on' : '') + '"' +
+      ' data-hostel-chip="all" role="tab" aria-selected="' + (studentsHostel === 'all' ? 'true' : 'false') + '">' +
+      'All students <span class="n">' + total + '</span></button>';
+
+    html += db().hostels.map(function (h) {
+      var n = db().students.filter(function (s) {
+        return s.status !== 'vacated' && s.hostelId === h.id;
+      }).length;
+      var on = studentsHostel === h.id;
+      return '<button type="button" class="chip' + (on ? ' is-on' : '') + '" data-hostel-chip="' + esc(h.id) + '"' +
+        ' role="tab" aria-selected="' + (on ? 'true' : 'false') + '" title="' + esc(h.name) + '">' +
+        esc(chipName(h.name)) + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+
+    $('hostel-chips').innerHTML = html;
+  }
+
+  /* the top-bar hostel selector is the same filter, so keep them in step */
+  function syncTopbar() {
+    var sel = $('hostel-select');
+    if (!sel || sel.value === studentsHostel) { return; }
+    sel.value = studentsHostel;
+    // the selector is the same filter, so the dashboard must agree with it
+    S.renderDashboard();
+  }
+
+  function renderStudents() {
+    var c = counts();
+    renderHostelChips();
+    syncTopbar();
+    $('n-all').textContent = c.all;
+    $('n-pending').textContent = c.pending;
+    $('n-paid').textContent = c.paid;
+    $('n-vacated').textContent = c.vacated;
+    $('students-sub').textContent = c.all + ' active \u00B7 ' +
+      (studentsHostel === 'all' ? 'all hostels' : (S.hostelById(studentsHostel) || {}).name) + ' \u00B7 ' + monthName();
+
+    var list = scoped().filter(function (s) {
+      var isVac = s.status === 'vacated';
+      if (filter === 'vacated') { if (!isVac) { return false; } }
+      else if (isVac) { return false; }
+      if (filter === 'pending' && balanceOf(s) === 0) { return false; }
+      if (filter === 'paid' && balanceOf(s) > 0) { return false; }
+      if (search && s.name.toLowerCase().indexOf(search) === -1) { return false; }
+      return true;
+    }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+
+    $('students-list-title').textContent =
+      studentsHostel === 'all'
+        ? (filter === 'all' ? 'All students' : filter.charAt(0).toUpperCase() + filter.slice(1))
+        : ((S.hostelById(studentsHostel) || {}).name || 'Hostel');
+
+    if (!list.length) {
+      $('student-list').innerHTML = '<div class="empty">' +
+        '<div class="e-icon" aria-hidden="true">\uD83D\uDC64</div>' +
+        '<h4>' + (search ? 'No student matches "' + esc(search) + '"'
+                        : (studentsHostel === 'all' ? 'No students here' : 'No students in this hostel')) + '</h4>' +
+        '<p>' + (search ? 'Try a different name.' : 'Add a student to a free bed and they show up here.') + '</p>' +
+        (search ? '' : '<button type="button" class="btn-add" id="empty-add-student"><span class="plus" aria-hidden="true">+</span> Add student</button>') +
+      '</div>';
+      return;
+    }
+
+    $('student-list').innerHTML = list.map(function (s) {
+      var st = statusOf(s);
+      var bal = balanceOf(s);
+      return '<button type="button" class="row" data-student="' + esc(s.id) + '">' +
+        '<span class="r-main">' +
+          '<span class="r-name">' + esc(s.name) + '</span>' +
+          '<span class="r-meta">Room ' + esc(s.room) + ' \u00B7 ' + esc(hostelName(s.hostelId)) +
+            (s.status === 'vacated' ? ' \u00B7 vacated ' + prettyDate(s.vacateDate) : '') + '</span>' +
+        '</span>' +
+        '<span class="r-right">' +
+          '<span class="pill ' + (st.key === 'vacated' ? '' : st.key) + '">' + st.label + '</span>' +
+          (bal > 0 ? '<span class="r-amt is-pending">' + money(bal) + '</span>' : '') +
+        '</span>' +
+        '<span class="chev" aria-hidden="true">&rsaquo;</span>' +
+      '</button>';
+    }).join('');
+  }
+
+  /* ---------- 3. Detail ---------- */
+  var openStudentId = null;
+
+  function renderStudent(id) {
+    var s = db().students.filter(function (x) { return x.id === id; })[0];
+    if (!s) { return; }
+    openStudentId = id;
+    var st = statusOf(s);
+    var bal = balanceOf(s);
+    var room = roomOf(s);
+
+    $('sd-title').textContent = s.name;
+    $('sd-sub').textContent = 'Room ' + s.room + ' \u00B7 ' + hostelName(s.hostelId) + ' \u00B7 Bed ' + s.bed;
+
+    $('sd-grid').innerHTML =
+      kv('Status', '<span class="pill ' + (st.key === 'vacated' ? '' : st.key) + '">' + st.label + '</span>') +
+      kv('Rent / month', money(s.due)) +
+      kv('Paid this month', money(s.paid)) +
+      kv('Balance', bal > 0 ? '<span class="is-pending">' + money(bal) + '</span>' : money(0)) +
+      kv('Phone', s.phone ? esc(s.phone) : '\u2014') +
+      kv('Joined', prettyDate(s.joinDate)) +
+      kv('Advance / deposit', s.advance ? money(s.advance) : '\u2014') +
+      kv('Room type', room ? esc(S.types[s.type].label) : esc((S.types[s.type] || {}).label || s.type)) +
+      (s.status === 'vacated' ? kv('Vacated on', prettyDate(s.vacateDate)) : '') +
+      (s.writtenOff ? kv('Written off', money(s.writtenOff)) : '');
+
+    var pays = db().payments.filter(function (p) { return p.studentId === id; })
+      .sort(function (a, b) { return new Date(b.at) - new Date(a.at); });
+    $('sd-pay-hint').textContent = pays.length + (pays.length === 1 ? ' payment' : ' payments');
+    $('sd-payments').innerHTML = pays.length ? pays.map(paymentRow).join('')
+      : '<div class="empty" style="grid-column:1/-1"><div class="e-icon" aria-hidden="true">\u20B9</div>' +
+        '<h4>No payments yet</h4><p>Record a payment from the Payments page or the pending list.</p></div>';
+
+    $('vacate-student-btn').hidden = s.status === 'vacated';
+  }
+
+  function kv(k, v) {
+    return '<div class="kv"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>';
+  }
+
+  /* one payment row, shared with the payments page (defined there) */
+  var paymentRowFn = null;
+  function paymentRow(p) {
+    if (paymentRowFn) { return paymentRowFn(p); }
+    return '';
+  }
+  window.HostelIQPay = {
+    setRow: function (fn) { paymentRowFn = fn; },
+    render: function () {
+      if (typeof window.HostelIQPayRender === 'function') { window.HostelIQPayRender(); }
+    }
+  };
+
+  /* ---------- 4. Add / edit student ---------- */
+  function hostelOptions(selected) {
+    return db().hostels.map(function (h) {
+      return '<option value="' + esc(h.id) + '"' + (h.id === selected ? ' selected' : '') + '>' + esc(h.name) + '</option>';
+    }).join('');
+  }
+  function roomOptions(hostelId, selected) {
+    var h = S.hostelById(hostelId);
+    if (!h) { return ''; }
+    return h.rooms.map(function (r) {
+      var free = freeBeds(hostelId, r.no).length;
+      return '<option value="' + esc(r.no) + '"' + (r.no === selected ? ' selected' : '') + '>' +
+        'Room ' + esc(r.no) + ' \u00B7 ' + esc(S.types[r.type].label) + ' \u00B7 ' + free + ' free</option>';
+    }).join('');
+  }
+  function bedOptions(hostelId, roomNo, selected) {
+    var beds = freeBeds(hostelId, roomNo);
+    if (selected && beds.indexOf(selected) === -1) { beds.push(selected); }
+    beds.sort(function (a, b) { return a - b; });
+    return beds.map(function (b) {
+      return '<option value="' + b + '"' + (b === selected ? ' selected' : '') + '>Bed ' + b + '</option>';
+    }).join('');
+  }
+
+  function firstFreeRoom(hostelId, preferred) {
+    var h = S.hostelById(hostelId);
+    if (!h || !h.rooms.length) { return ''; }
+    if (preferred && h.rooms.some(function (r) { return r.no === preferred; })) { return preferred; }
+    var withBed = h.rooms.filter(function (r) { return freeBeds(hostelId, r.no).length > 0; })[0];
+    return (withBed || h.rooms[0]).no;
+  }
+
+  function openStudentForm(studentId) {
+    var s = studentId ? db().students.filter(function (x) { return x.id === studentId; })[0] : null;
+    if (!db().hostels.length) {
+      window.HostelIQToast('Add a hostel and a room first.');
+      return;
+    }
+    var hId = s ? s.hostelId : db().hostels[0].id;
+    var firstRoom = firstFreeRoom(hId, null);
+    var roomNo = s ? s.room : firstRoom;
+    if (!s && !roomNo) {
+      window.HostelIQToast('Add a room to ' + hostelName(hId) + ' first.');
+      return;
+    }
+    var room = (S.hostelById(hId).rooms.filter(function (r) { return r.no === roomNo; })[0]) || null;
+    var rent = room ? S.types[room.type].rent : 0;
+
+    window.HostelIQForm.open({
+      title: s ? 'Edit student' : 'Add student',
+      sub: s ? s.name : 'A free bed is needed for every student.',
+      saveLabel: s ? 'Save changes' : 'Add student',
+      body:
+        '<div class="field"><label class="label" for="f-st-name">Name <span class="req">*</span></label>' +
+          '<input id="f-st-name" type="text" autocomplete="off" placeholder="Student name" value="' + esc(s ? s.name : '') + '">' +
+          '<span class="err" id="f-st-name-err"></span></div>' +
+        '<div class="field"><label class="label" for="f-st-phone">Phone <span class="opt">(optional)</span></label>' +
+          '<input id="f-st-phone" type="tel" inputmode="numeric" maxlength="10" placeholder="10-digit mobile number" value="' + esc(s && s.phone ? s.phone : '') + '">' +
+          '<span class="err" id="f-st-phone-err"></span></div>' +
+        '<div class="field"><label class="label" for="f-st-hostel">Hostel</label>' +
+          '<select id="f-st-hostel">' + hostelOptions(hId) + '</select></div>' +
+        '<div class="field"><label class="label" for="f-st-room">Room</label>' +
+          '<select id="f-st-room">' + roomOptions(hId, roomNo) + '</select>' +
+          '<span class="err" id="f-st-room-err"></span></div>' +
+        '<div class="field"><label class="label" for="f-st-bed">Bed <span class="req">*</span></label>' +
+          '<select id="f-st-bed">' + bedOptions(hId, roomNo, s ? s.bed : null) + '</select>' +
+          '<span class="hint-line">Only free beds are listed.</span>' +
+          '<span class="err" id="f-st-bed-err"></span></div>' +
+        '<div class="field"><label class="label" for="f-st-join">Join date</label>' +
+          '<input id="f-st-join" type="date" value="' + esc(s ? (s.joinDate || todayISO()) : todayISO()) + '">' +
+          '<span class="err" id="f-st-join-err"></span></div>' +
+        '<div class="field"><span class="label">Monthly rent</span>' +
+          '<div class="seg-note" id="f-st-rent" style="margin-top:0;font-size:15px;font-weight:700;color:var(--ink)">' + money(rent) + ' / month</div>' +
+          '<span class="hint-line">Comes from the room type - not typed.</span></div>' +
+        '<div class="field"><label class="label" for="f-st-advance">Advance / deposit <span class="opt">(optional)</span></label>' +
+          '<input id="f-st-advance" type="number" min="0" step="100" inputmode="numeric" placeholder="0" value="' + (s && s.advance ? s.advance : '') + '">' +
+          '<span class="err" id="f-st-advance-err"></span></div>',
+      onOpen: function () {
+        var hostelSel = $('f-st-hostel'), roomSel = $('f-st-room'), bedSel = $('f-st-bed');
+        function syncRent() {
+          var hh = S.hostelById(hostelSel.value);
+          var rr = hh && hh.rooms.filter(function (r) { return r.no === roomSel.value; })[0];
+          $('f-st-rent').textContent = money(rr ? S.types[rr.type].rent : 0) + ' / month';
+        }
+        hostelSel.addEventListener('change', function () {
+          var first = firstFreeRoom(hostelSel.value, null);
+          roomSel.innerHTML = roomOptions(hostelSel.value, first);
+          bedSel.innerHTML = bedOptions(hostelSel.value, first, null);
+          syncRent();
+        });
+        roomSel.addEventListener('change', function () {
+          bedSel.innerHTML = bedOptions(hostelSel.value, roomSel.value, null);
+          syncRent();
+        });
+        syncRent();
+      },
+      onSubmit: function () { saveStudent(s); }
+    });
+  }
+
+  function saveStudent(existing) {
+    var F = window.HostelIQForm;
+    var nameEl = $('f-st-name'), phoneEl = $('f-st-phone');
+    var name = nameEl.value.trim();
+    var phone = digits(phoneEl.value);
+    var hostelId = $('f-st-hostel').value;
+    var roomNo = $('f-st-room').value;
+    var bed = parseInt($('f-st-bed').value, 10);
+    var join = $('f-st-join').value || todayISO();
+    var advance = parseInt($('f-st-advance').value || '0', 10);
+    var h = S.hostelById(hostelId);
+    var room = h && h.rooms.filter(function (r) { return r.no === roomNo; })[0];
+    var ok = true;
+
+    if (!name) { F.setErr(nameEl, 'f-st-name-err', 'Enter the student name.'); ok = false; }
+    else { F.setErr(nameEl, 'f-st-name-err', ''); }
+    if (phone && phone.length !== 10) { F.setErr(phoneEl, 'f-st-phone-err', 'Phone number must be 10 digits.'); ok = false; }
+    else { F.setErr(phoneEl, 'f-st-phone-err', ''); }
+    if (!room) { F.setErr($('f-st-room'), 'f-st-room-err', 'Pick a room.'); ok = false; }
+    else { F.setErr($('f-st-room'), 'f-st-room-err', ''); }
+    if (!bed) { F.setErr($('f-st-bed'), 'f-st-bed-err', 'Pick a free bed.'); ok = false; }
+    else { F.setErr($('f-st-bed'), 'f-st-bed-err', ''); }
+    if (isNaN(advance) || advance < 0) { F.setErr($('f-st-advance'), 'f-st-advance-err', 'Enter 0 or more.'); ok = false; }
+    else { F.setErr($('f-st-advance'), 'f-st-advance-err', ''); }
+
+    // the bed must still be free (someone else may have taken it)
+    if (ok && room) {
+      var free = freeBeds(hostelId, roomNo);
+      var sameAsBefore = existing && existing.hostelId === hostelId && existing.room === roomNo && existing.bed === bed;
+      if (!sameAsBefore && free.indexOf(bed) === -1) {
+        F.setErr($('f-st-bed'), 'f-st-bed-err', 'That bed was just taken. Pick another one.');
+        ok = false;
+      }
+    }
+    if (!ok) { return; }
+
+    var rent = S.types[room.type].rent;
+
+    if (existing) {
+      existing.name = name;
+      existing.phone = phone || '';
+      existing.hostelId = hostelId;
+      existing.room = roomNo;
+      existing.bed = bed;
+      existing.type = room.type;
+      existing.joinDate = join;
+      existing.advance = advance || 0;
+      if (existing.status !== 'vacated') { existing.due = rent; }
+    } else {
+      var st = {
+        id: newStudentId(), name: name, phone: phone || '',
+        hostelId: hostelId, room: roomNo, bed: bed, type: room.type,
+        due: rent, paid: 0, joinDate: join, advance: advance || 0,
+        status: 'active'
+      };
+      db().students.push(st);
+    }
+
+    if (!S.save()) { F.note('This browser blocked local storage, so the student was not saved.'); return; }
+
+    F.close();
+    S.renderDashboard();
+    studentsHostel = hostelId;
+    filter = 'all';
+    search = '';
+    $('student-search').value = '';
+    Array.prototype.forEach.call($('student-chips').querySelectorAll('.chip'), function (c) {
+      var on = c.getAttribute('data-filter') === 'all';
+      c.classList.toggle('is-on', on);
+      c.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    renderStudents();
+    if ($('view-hostel').classList.contains('is-active')) { S.renderHostel(S.currentHostel()); }
+    if (window.HostelIQPayRender) { window.HostelIQPayRender(); }
+    window.HostelIQToast(existing ? 'Student updated' : name + ' added to room ' + roomNo + ', bed ' + bed);
+  }
+
+  /* ---------- 5. Vacate ---------- */
+  function openVacate(studentId) {
+    var s = db().students.filter(function (x) { return x.id === studentId; })[0];
+    if (!s || s.status === 'vacated') { return; }
+    var bal = balanceOf(s);
+
+    window.HostelIQForm.open({
+      title: 'Vacate ' + s.name,
+      sub: 'Room ' + s.room + ' \u00B7 bed ' + s.bed + ' frees up on confirm.',
+      saveLabel: 'Confirm vacate',
+      body:
+        '<div class="field"><label class="label" for="f-vac-date">Vacate date</label>' +
+          '<input id="f-vac-date" type="date" value="' + todayISO() + '">' +
+          '<span class="err" id="f-vac-date-err"></span></div>' +
+        '<div class="field"><span class="label">Outstanding balance</span>' +
+          '<div class="seg-note" id="f-vac-bal" style="margin-top:0;font-size:18px;font-weight:700;color:' + (bal > 0 ? 'var(--red)' : 'var(--ink)') + '">' +
+          money(bal) + '</div></div>' +
+        (bal > 0 ?
+        '<div class="field"><span class="label">What happens to ' + money(bal) + '?</span>' +
+          '<div class="seg" id="f-vac-choice" role="radiogroup" aria-label="Balance">' +
+            '<button type="button" class="seg-btn is-on" role="radio" aria-checked="true" data-vac="collected">' +
+              '<span class="s-name">Collected</span><span class="s-rent">Record it as a cash payment</span></button>' +
+            '<button type="button" class="seg-btn" role="radio" aria-checked="false" data-vac="written">' +
+              '<span class="s-name">Written off</span><span class="s-rent">Do not count it as due</span></button>' +
+          '</div></div>' : ''),
+      onOpen: function () {
+        var seg = $('f-vac-choice');
+        if (!seg) { return; }
+        seg.addEventListener('click', function (e) {
+          var b = e.target.closest('.seg-btn');
+          if (!b) { return; }
+          Array.prototype.forEach.call(seg.querySelectorAll('.seg-btn'), function (x) {
+            var on = x === b;
+            x.classList.toggle('is-on', on);
+            x.setAttribute('aria-checked', on ? 'true' : 'false');
+          });
+        });
+      },
+      onSubmit: function () {
+        var date = $('f-vac-date').value || todayISO();
+        var choice = 'collected';
+        var seg = $('f-vac-choice');
+        if (seg) {
+          var on = seg.querySelector('.seg-btn.is-on');
+          choice = on ? on.getAttribute('data-vac') : 'collected';
+        }
+
+        s.status = 'vacated';
+        s.vacateDate = date;
+        s.bedFreed = true;
+
+        if (bal > 0 && choice === 'collected') {
+          window.HostelIQPayments.add({
+            studentId: s.id, amount: bal, mode: 'cash', status: 'paid',
+            at: date + 'T' + new Date().toTimeString().slice(0, 5) + ':00',
+            note: 'Balance on vacate'
+          });
+          recalcPaid(s.id);
+        } else if (bal > 0) {
+          s.writtenOff = bal;
+        }
+
+        S.save();
+        window.HostelIQForm.close();
+        S.renderDashboard();
+        if (window.HostelIQPayRender) { window.HostelIQPayRender(); }
+        renderStudents();
+        renderStudent(s.id);
+        window.HostelIQToast(s.name + ' vacated - bed ' + s.bed + ' is free now');
+      }
+    });
+  }
+
+  /* ---------- 6. Delete ---------- */
+  function deleteStudent(id) {
+    var s = db().students.filter(function (x) { return x.id === id; })[0];
+    if (!s) { return; }
+    window.HostelIQConfirm({
+      title: 'Delete ' + s.name + '?',
+      text: 'The student and their payment history are removed completely. Use Vacate instead if they really stayed.',
+      ok: 'Delete student',
+      onOk: function () {
+        db().students = db().students.filter(function (x) { return x.id !== id; });
+        db().payments = db().payments.filter(function (p) { return p.studentId !== id; });
+        S.save();
+        S.renderDashboard();
+        if (window.HostelIQPayRender) { window.HostelIQPayRender(); }
+        renderStudents();
+        S.showAppView('students');
+        window.HostelIQToast('Student deleted');
+      }
+    });
+  }
+
+  /* ---------- 7. Wiring ---------- */
+  $('hostel-select').addEventListener('change', function () {
+    studentsHostel = this.value || 'all';
+    renderStudents();
+  });
+  $('student-search').addEventListener('input', function () {
+    search = this.value.trim().toLowerCase();
+    renderStudents();
+  });
+  $('hostel-chips').addEventListener('click', function (e) {
+    var chip = e.target.closest('[data-hostel-chip]');
+    if (!chip) { return; }
+    studentsHostel = chip.getAttribute('data-hostel-chip');
+    // the status filter stays as the owner left it, only the hostel scope changes
+    renderStudents();
+  });
+  $('student-chips').addEventListener('click', function (e) {
+    var chip = e.target.closest('[data-filter]');
+    if (!chip) { return; }
+    filter = chip.getAttribute('data-filter');
+    Array.prototype.forEach.call(this.querySelectorAll('.chip'), function (c) {
+      var on = c === chip;
+      c.classList.toggle('is-on', on);
+      c.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    renderStudents();
+  });
+  $('student-list').addEventListener('click', function (e) {
+    if (e.target.closest('#empty-add-student')) { openStudentForm(null); return; }
+    var row = e.target.closest('[data-student]');
+    if (!row) { return; }
+    renderStudent(row.getAttribute('data-student'));
+    S.showAppView('student');
+  });
+  $('add-student-btn').addEventListener('click', function () { openStudentForm(null); });
+  $('student-back-btn').addEventListener('click', function () {
+    S.showAppView('students');
+    renderStudents();
+  });
+  $('edit-student-btn').addEventListener('click', function () { openStudentForm(openStudentId); });
+  $('vacate-student-btn').addEventListener('click', function () { openVacate(openStudentId); });
+  $('delete-student-btn').addEventListener('click', function () { deleteStudent(openStudentId); });
+
+  window.HostelIQStudents = {
+    render: renderStudents,
+    renderOne: renderStudent,
+    openForm: openStudentForm,
+    openVacate: openVacate,
+    current: function () { return openStudentId; },
+    balanceOf: balanceOf,
+    statusOf: statusOf
+  };
+})();
+
+</script>
+
+<script>
+/* ============================================================
+   PAGE 5 - PAYMENTS
+   Cash (recorded straight away) and Online (starts Awaiting
+   verification, needs a reference and a screenshot thumbnail).
+   The reference number is checked against every other payment, so
+   the same UPI reference cannot be used twice. Nothing reads the
+   screenshot - it is stored for the owner to look at.
+   ============================================================ */
+(function () {
+  'use strict';
+
+  var S = window.HostelIQStore;
+  if (!S) { return; }
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function db() { return S.db(); }
+  function money(n) { return S.money(n); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function todayISO() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  function nowHM() {
+    var d = new Date();
+    return pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function sameMonth(iso, ref) {
+    var d = new Date(iso), r = ref || new Date();
+    return d.getFullYear() === r.getFullYear() && d.getMonth() === r.getMonth();
+  }
+  function prettyDate(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) { return ''; }
+    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ', ' +
+      d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  }
+  function student(id) { return db().students.filter(function (s) { return s.id === id; })[0]; }
+  function hostelName(id) { var h = S.hostelById(id); return h ? h.name : 'Hostel removed'; }
+  function nextReceipt() {
+    if (!db().meta) { db().meta = { receiptSeq: 0 }; }
+    db().meta.receiptSeq = (db().meta.receiptSeq || 0) + 1;
+    return 'HIQ-' + String(db().meta.receiptSeq).padStart(4, '0');
+  }
+  function newPaymentId() {
+    var n = 0, id;
+    do { n++; id = 'p' + n; } while (db().payments.some(function (p) { return p.id === id; }));
+    return id;
+  }
+
+  /* ---------- 1. Add a payment (used by payments + vacate) ---------- */
+  function addPayment(o) {
+    var s = student(o.studentId);
+    if (!s) { return null; }
+    var p = {
+      id: newPaymentId(),
+      studentId: s.id,
+      hostelId: s.hostelId,
+      type: s.type,
+      amount: o.amount,
+      mode: o.mode,
+      warden: o.warden || '',
+      ref: (o.ref || '').trim(),
+      thumb: o.thumb || '',
+      status: o.status,
+      at: o.at,
+      createdAt: new Date().toISOString(),
+      reason: '',
+      receiptNo: o.status === 'paid' ? nextReceipt() : ''
+    };
+    db().payments.push(p);
+    return p;
+  }
+
+  function findDuplicateRef(ref, exceptId) {
+    var key = String(ref || '').trim().toLowerCase().replace(/\s+/g, '');
+    if (!key) { return null; }
+    return db().payments.filter(function (p) {
+      return p.id !== exceptId && p.status !== 'rejected' && p.ref &&
+        p.ref.toLowerCase().replace(/\s+/g, '') === key;
+    })[0] || null;
+  }
+
+  /* ---------- 2. Row renderer (shared with the student detail) ---------- */
+  function paymentRow(p) {
+    var s = student(p.studentId);
+    var who = s ? s.name : 'Student removed';
+    var st = p.status === 'paid' ? { cls: 'ok', label: 'Verified' }
+           : p.status === 'awaiting' ? { cls: 'wait', label: 'Awaiting' }
+           : { cls: 'no', label: 'Rejected' };
+    var sub = (p.mode === 'cash' ? 'Cash' + (p.warden ? ' \u00B7 ' + esc(p.warden) : '')
+                                 : 'Online' + (p.ref ? ' \u00B7 ' + esc(p.ref) : '')) +
+      ' \u00B7 ' + prettyDate(p.at) +
+      (p.receiptNo ? ' \u00B7 ' + esc(p.receiptNo) : '') +
+      (p.note ? ' \u00B7 ' + esc(p.note) : '') +
+      (p.reason ? ' \u00B7 ' + esc(p.reason) : '');
+
+    return '<div class="row is-static" data-payment="' + esc(p.id) + '">' +
+      (p.thumb ? '<img class="thumb" src="' + esc(p.thumb) + '" alt="Payment screenshot">'
+               : '<span class="thumb-ph" aria-hidden="true">' + (p.mode === 'cash' ? '\u20B9' : '\uD83D\uDDBC') + '</span>') +
+      '<span class="r-main">' +
+        '<span class="r-name">' + esc(who) + ' \u00B7 ' + money(p.amount) + '</span>' +
+        '<span class="r-meta">' + sub + '</span>' +
+        (p.status === 'awaiting' ?
+          '<span class="row-actions">' +
+            '<button type="button" class="btn-sm" data-verify="' + esc(p.id) + '">Verify</button>' +
+            '<button type="button" class="btn-sm is-danger" data-reject="' + esc(p.id) + '">Reject</button>' +
+          '</span>' : '') +
+      '</span>' +
+      '<span class="r-right"><span class="pay-status ' + st.cls + '">' + st.label + '</span></span>' +
+    '</div>';
+  }
+  window.HostelIQPay.setRow(paymentRow);
+
+  /* ---------- 3. Payments list ---------- */
+  var pfilter = 'all';
+
+  function renderPayments() {
+    var awaiting = db().payments.filter(function (p) { return p.status === 'awaiting'; }).length;
+    $('n-awaiting').textContent = awaiting;
+    var thisMonth = db().payments.filter(function (p) {
+      return p.status === 'paid' && sameMonth(p.at);
+    }).reduce(function (a, p) { return a + p.amount; }, 0);
+    $('payments-sub').textContent = money(thisMonth) + ' collected this month \u00B7 ' +
+      db().payments.length + ' records';
+
+    var list = db().payments.filter(function (p) {
+      return pfilter === 'all' || p.status === pfilter;
+    }).sort(function (a, b) { return new Date(b.at) - new Date(a.at); });
+
+    $('payment-list').innerHTML = list.length ? list.map(paymentRow).join('')
+      : '<div class="empty" style="grid-column:1/-1"><div class="e-icon" aria-hidden="true">\u20B9</div>' +
+        '<h4>No payments here</h4><p>Record a cash or online payment and it shows up in this list.</p></div>';
+  }
+  window.HostelIQPayRender = renderPayments;
+
+  /* ---------- 4. Record payment form ---------- */
+  var pendingThumb = '';
+
+  function studentOptions(selected) {
+    return db().students.filter(function (s) { return s.status !== 'vacated'; })
+      .sort(function (a, b) { return a.name.localeCompare(b.name); })
+      .map(function (s) {
+        var bal = S.balanceOf(s);
+        return '<option value="' + esc(s.id) + '"' + (s.id === selected ? ' selected' : '') + '>' +
+          esc(s.name) + ' \u00B7 Room ' + esc(s.room) + ' \u00B7 ' + money(bal) + ' due</option>';
+      }).join('');
+  }
+
+  function openPaymentForm(studentId) {
+    var active = db().students.filter(function (s) { return s.status !== 'vacated'; })
+      .sort(function (a, b) { return a.name.localeCompare(b.name); });
+    if (!active.length) {
+      window.HostelIQToast('Add a student first.');
+      return;
+    }
+    var first = studentId || active[0].id;
+    var s = student(first);
+    var bal = S.balanceOf(s);
+    pendingThumb = '';
+
+    window.HostelIQForm.open({
+      title: 'Record payment',
+      sub: 'Cash is saved at once. Online waits for your verification.',
+      saveLabel: 'Save payment',
+      body:
+        '<div class="field"><label class="label" for="f-pay-student">Student</label>' +
+          '<select id="f-pay-student">' + studentOptions(first) + '</select></div>' +
+        '<div class="field"><label class="label" for="f-pay-amount">Amount <span class="req">*</span></label>' +
+          '<input id="f-pay-amount" type="number" min="1" step="1" inputmode="numeric" value="' + (bal > 0 ? bal : '') + '">' +
+          '<span class="hint-line" id="f-pay-bal">Balance ' + money(bal) + '</span>' +
+          '<span class="err" id="f-pay-amount-err"></span></div>' +
+        '<div class="field field-wide"><span class="label">Mode</span>' +
+          '<div class="seg" id="f-pay-mode" role="radiogroup" aria-label="Payment mode">' +
+            '<button type="button" class="seg-btn is-on" role="radio" aria-checked="true" data-mode="cash">' +
+              '<span class="s-name">Cash</span><span class="s-rent">Handed to the warden</span></button>' +
+            '<button type="button" class="seg-btn" role="radio" aria-checked="false" data-mode="online">' +
+              '<span class="s-name">Online</span><span class="s-rent">UPI / bank transfer</span></button>' +
+          '</div></div>' +
+        '<div class="field"><label class="label" for="f-pay-date">Date</label>' +
+          '<input id="f-pay-date" type="date" value="' + todayISO() + '"></div>' +
+        '<div class="field"><label class="label" for="f-pay-time">Time</label>' +
+          '<input id="f-pay-time" type="time" value="' + nowHM() + '"></div>' +
+        '<div class="field field-wide" id="f-warden-wrap"><label class="label" for="f-pay-warden">Warden</label>' +
+          '<select id="f-pay-warden">' +
+            '<option value="">Not set</option><option>Warden - day shift</option><option>Warden - night shift</option>' +
+          '</select></div>' +
+        '<div class="field field-wide" id="f-online-wrap" hidden>' +
+          '<label class="label" for="f-pay-ref">Transaction ref / UTR <span class="req">*</span></label>' +
+          '<input id="f-pay-ref" type="text" autocomplete="off" placeholder="e.g. 412345678901">' +
+          '<span class="hint-line">Checked against every other payment - the same ref cannot be used twice.</span>' +
+          '<span class="err" id="f-pay-ref-err"></span></div>' +
+        '<div class="field field-wide" id="f-thumb-wrap" hidden>' +
+          '<label class="label" for="f-pay-file">Payment screenshot <span class="req">*</span></label>' +
+          '<span class="file-field"><input id="f-pay-file" type="file" accept="image/*"></span>' +
+          '<span class="thumb-preview" id="f-thumb-preview" hidden>' +
+            '<img id="f-thumb-img" alt="Screenshot preview">' +
+            '<span class="tp-note" id="f-thumb-note">Screenshot attached</span>' +
+          '</span>' +
+          '<span class="hint-line">Saved compressed in this browser only. The app does not read the image - you check it.</span>' +
+          '<span class="err" id="f-pay-file-err"></span></div>',
+      onOpen: function () {
+        var modeSeg = $('f-pay-mode');
+        function applyMode(mode) {
+          $('f-warden-wrap').hidden = mode !== 'cash';
+          $('f-online-wrap').hidden = mode !== 'online';
+          $('f-thumb-wrap').hidden = mode !== 'online';
+        }
+        modeSeg.addEventListener('click', function (e) {
+          var b = e.target.closest('.seg-btn');
+          if (!b) { return; }
+          Array.prototype.forEach.call(modeSeg.querySelectorAll('.seg-btn'), function (x) {
+            var on = x === b;
+            x.classList.toggle('is-on', on);
+            x.setAttribute('aria-checked', on ? 'true' : 'false');
+          });
+          applyMode(b.getAttribute('data-mode'));
+        });
+        $('f-pay-student').addEventListener('change', function () {
+          var st = student(this.value);
+          var b = st ? S.balanceOf(st) : 0;
+          $('f-pay-amount').value = b > 0 ? b : '';
+          $('f-pay-bal').textContent = 'Balance ' + money(b);
+        });
+        $('f-pay-file').addEventListener('change', function () {
+          var file = this.files && this.files[0];
+          if (!file) { return; }
+          shrinkImage(file, function (dataUrl, note) {
+            pendingThumb = dataUrl;
+            $('f-thumb-img').src = dataUrl;
+            $('f-thumb-note').textContent = note;
+            $('f-thumb-preview').hidden = false;
+            window.HostelIQForm.setErr($('f-pay-file'), 'f-pay-file-err', '');
+          }, function (msg) {
+            window.HostelIQForm.setErr($('f-pay-file'), 'f-pay-file-err', msg);
+          });
+        });
+        applyMode('cash');
+      },
+      onSubmit: function () { savePayment(); }
+    });
+  }
+
+  /* compress to a small JPEG data URL so localStorage survives */
+  function shrinkImage(file, done, fail) {
+    var reader = new FileReader();
+    reader.onerror = function () { fail('Could not read that image. Try another file.'); };
+    reader.onload = function () {
+      var img = new Image();
+      img.onerror = function () { fail('That file is not an image.'); };
+      img.onload = function () {
+        var maxW = 420, scale = Math.min(1, maxW / img.width);
+        var w = Math.round(img.width * scale), h = Math.round(img.height * scale);
+        var canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        var ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        var data = canvas.toDataURL('image/jpeg', 0.55);
+        done(data, Math.round(data.length / 1024) + ' KB thumbnail');
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function selectedMode() {
+    var seg = $('f-pay-mode');
+    var on = seg && seg.querySelector('.seg-btn.is-on');
+    return on ? on.getAttribute('data-mode') : 'cash';
+  }
+
+  function savePayment() {
+    var F = window.HostelIQForm;
+    var s = student($('f-pay-student').value);
+    var amountEl = $('f-pay-amount');
+    var amount = parseInt(amountEl.value, 10);
+    var mode = selectedMode();
+    var date = $('f-pay-date').value || todayISO();
+    var time = $('f-pay-time').value || nowHM();
+    var warden = $('f-pay-warden').value;
+    var ref = mode === 'online' ? $('f-pay-ref').value.trim() : '';
+    var ok = true;
+
+    if (!s) { F.note('Pick a student.'); return; }
+    if (!amount || amount < 1) { F.setErr(amountEl, 'f-pay-amount-err', 'Enter the amount received.'); ok = false; }
+    else { F.setErr(amountEl, 'f-pay-amount-err', ''); }
+
+    if (mode === 'online') {
+      if (!ref) { F.setErr($('f-pay-ref'), 'f-pay-ref-err', 'Enter the transaction reference / UTR.'); ok = false; }
+      else {
+        var dup = findDuplicateRef(ref, null);
+        if (dup) {
+          var ds = student(dup.studentId);
+          F.setErr($('f-pay-ref'), 'f-pay-ref-err',
+            'This reference is already used on ' + money(dup.amount) + ' for ' +
+            (ds ? ds.name : 'another student') + ' on ' + prettyDate(dup.at) + '. Use a different one.');
+          ok = false;
+        } else { F.setErr($('f-pay-ref'), 'f-pay-ref-err', ''); }
+      }
+      if (!pendingThumb) { F.setErr($('f-pay-file'), 'f-pay-file-err', 'Attach the payment screenshot.'); ok = false; }
+      else { F.setErr($('f-pay-file'), 'f-pay-file-err', ''); }
+    }
+    if (!ok) { return; }
+
+    var p = addPayment({
+      studentId: s.id, amount: amount, mode: mode, warden: warden, ref: ref,
+      thumb: mode === 'online' ? pendingThumb : '',
+      status: mode === 'cash' ? 'paid' : 'awaiting',
+      at: date + 'T' + time + ':00'
+    });
+
+    // storage full: keep the payment, drop the image
+    if (!S.save()) {
+      if (p.thumb) {
+        p.thumb = '';
+        if (!S.save()) {
+          db().payments = db().payments.filter(function (x) { return x.id !== p.id; });
+          F.note('This browser is out of space, so the payment was not saved. Free some space and try again.');
+          return;
+        }
+        S.recalcPaid(s.id);
+        F.close();
+        afterSave(s, mode);
+        window.HostelIQToast('Saved without the screenshot - browser storage is full');
+        return;
+      }
+      db().payments = db().payments.filter(function (x) { return x.id !== p.id; });
+      F.note('This browser blocked local storage, so the payment was not saved.');
+      return;
+    }
+
+    S.recalcPaid(s.id);
+    S.save();
+    F.close();
+    afterSave(s, mode);
+    window.HostelIQToast(mode === 'cash'
+      ? 'Cash ' + money(amount) + ' recorded - receipt ' + p.receiptNo
+      : 'Online ' + money(amount) + ' saved - awaiting your verification');
+  }
+
+  function afterSave(s, mode) {
+    S.renderDashboard();
+    if ($('view-hostel').classList.contains('is-active')) { S.renderHostel(S.currentHostel()); }
+    renderPayments();
+    if (window.HostelIQStudents) { window.HostelIQStudents.render(); }
+    if (window.HostelIQPending) { window.HostelIQPending.render(); }
+    if ($('view-student').classList.contains('is-active') && window.HostelIQStudents) {
+      window.HostelIQStudents.renderOne(s.id);
+    }
+  }
+
+  /* ---------- 5. Verify / reject ---------- */
+  function verifyPayment(id) {
+    var p = db().payments.filter(function (x) { return x.id === id; })[0];
+    if (!p || p.status !== 'awaiting') { return; }
+    p.status = 'paid';
+    p.receiptNo = nextReceipt();
+    S.recalcPaid(p.studentId);
+    S.save();
+    S.renderDashboard();
+    if ($('view-hostel').classList.contains('is-active')) { S.renderHostel(S.currentHostel()); }
+    renderPayments();
+    if (window.HostelIQStudents) { window.HostelIQStudents.render(); }
+    if (window.HostelIQPending) { window.HostelIQPending.render(); }
+    window.HostelIQToast('Payment verified - receipt ' + p.receiptNo);
+  }
+
+  function rejectPayment(id) {
+    var p = db().payments.filter(function (x) { return x.id === id; })[0];
+    if (!p || p.status !== 'awaiting') { return; }
+    window.HostelIQForm.open({
+      title: 'Reject payment?',
+      sub: money(p.amount) + ' from ' + (student(p.studentId) || {}).name,
+      saveLabel: 'Reject payment',
+      body: '<div class="field"><label class="label" for="f-rej">Reason</label>' +
+        '<input id="f-rej" type="text" autocomplete="off" placeholder="e.g. amount not received">' +
+        '<span class="err" id="f-rej-err"></span></div>',
+      onSubmit: function () {
+        var reason = $('f-rej').value.trim();
+        if (!reason) { window.HostelIQForm.setErr($('f-rej'), 'f-rej-err', 'Give a short reason.'); return; }
+        p.status = 'rejected';
+        p.reason = reason;
+        p.receiptNo = '';
+        S.recalcPaid(p.studentId);
+        S.save();
+        S.renderDashboard();
+        renderPayments();
+        if (window.HostelIQStudents) { window.HostelIQStudents.render(); }
+        if (window.HostelIQPending) { window.HostelIQPending.render(); }
+        window.HostelIQForm.close();
+        window.HostelIQToast('Payment rejected');
+      }
+    });
+  }
+
+  /* ---------- 6. Wiring ---------- */
+  $('add-payment-btn').addEventListener('click', function () { openPaymentForm(null); });
+  $('payment-chips').addEventListener('click', function (e) {
+    var chip = e.target.closest('[data-pfilter]');
+    if (!chip) { return; }
+    pfilter = chip.getAttribute('data-pfilter');
+    Array.prototype.forEach.call(this.querySelectorAll('.chip'), function (c) {
+      var on = c === chip;
+      c.classList.toggle('is-on', on);
+      c.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    renderPayments();
+  });
+  $('payment-list').addEventListener('click', function (e) {
+    var v = e.target.closest('[data-verify]');
+    if (v) { verifyPayment(v.getAttribute('data-verify')); return; }
+    var r = e.target.closest('[data-reject]');
+    if (r) { rejectPayment(r.getAttribute('data-reject')); return; }
+  });
+  $('sd-payments').addEventListener('click', function (e) {
+    var v = e.target.closest('[data-verify]');
+    if (v) { verifyPayment(v.getAttribute('data-verify')); return; }
+    var r = e.target.closest('[data-reject]');
+    if (r) { rejectPayment(r.getAttribute('data-reject')); return; }
+  });
+
+  window.HostelIQPayments = {
+    add: addPayment,
+    openForm: openPaymentForm,
+    render: renderPayments,
+    verify: verifyPayment,
+    findDuplicateRef: findDuplicateRef
+  };
+})();
+
+</script>
+
+<script>
+/* ============================================================
+   PAGE 6 - PENDING RENT + REMINDERS, and the app tabs
+   Lists active students who have not fully paid this month with
+   due / received / balance / days late, filterable by hostel.
+   Reminders are copied to the clipboard only - nothing is sent.
+   ============================================================ */
+(function () {
+  'use strict';
+
+  var S = window.HostelIQStore;
+  if (!S) { return; }
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function db() { return S.db(); }
+  function money(n) { return S.money(n); }
+  function monthName() { return new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }); }
+  function hostelName(id) { var h = S.hostelById(id); return h ? h.name : 'Hostel removed'; }
+  function student(id) { return db().students.filter(function (s) { return s.id === id; })[0]; }
+
+  var RENT_DUE_DAY = 5;   // rent for the month is expected by the 5th
+
+  /* Rent is charged in full for the month a student joins (no part-month
+     proration), but nobody is late in their joining month: the first due
+     day that can make them late is the next month's. */
+  function lateInfo(s) {
+    var now = new Date();
+    var join = s.joinDate ? new Date(s.joinDate + 'T00:00:00') : null;
+    var joinedThisMonth = join && !isNaN(join.getTime()) &&
+      join.getFullYear() === now.getFullYear() && join.getMonth() === now.getMonth();
+    if (joinedThisMonth) { return { tone: 'new', label: 'Due this month' }; }
+    var days = now.getDate() - RENT_DUE_DAY;
+    if (days > 0) { return { tone: 'late', label: days + (days === 1 ? ' day late' : ' days late') }; }
+    return { tone: 'soon', label: 'Due by the ' + RENT_DUE_DAY + 'th' };
+  }
+
+  function pendingStudents(hostelId) {
+    return db().students.filter(function (s) {
+      if (s.status === 'vacated') { return false; }
+      if (hostelId && hostelId !== 'all' && s.hostelId !== hostelId) { return false; }
+      return S.balanceOf(s) > 0;
+    }).sort(function (a, b) { return S.balanceOf(b) - S.balanceOf(a); });
+  }
+
+  function renderPending() {
+    var sel = $('pending-hostel');
+    var current = sel.value || 'all';
+    sel.innerHTML = '<option value="all">All hostels</option>' + db().hostels.map(function (h) {
+      return '<option value="' + esc(h.id) + '">' + esc(h.name) + '</option>';
+    }).join('');
+    sel.value = (current === 'all' || S.hostelById(current)) ? current : 'all';
+
+    var list = pendingStudents(sel.value);
+    var totalBal = list.reduce(function (a, s) { return a + S.balanceOf(s); }, 0);
+    var totalDue = list.reduce(function (a, s) { return a + s.due; }, 0);
+    var totalPaid = list.reduce(function (a, s) { return a + s.paid; }, 0);
+
+    $('pending-sub').textContent = monthName() + ' \u00B7 rent due by the ' + RENT_DUE_DAY +
+      'th \u00B7 joining month not counted late';
+    $('pending-summary').innerHTML =
+      '<div class="kv-grid">' +
+        '<div class="kv"><div class="k">Students pending</div><div class="v">' + list.length + '</div></div>' +
+        '<div class="kv"><div class="k">Rent due</div><div class="v">' + money(totalDue) + '</div></div>' +
+        '<div class="kv"><div class="k">Received</div><div class="v">' + money(totalPaid) + '</div></div>' +
+        '<div class="kv"><div class="k">Balance</div><div class="v is-pending">' + money(totalBal) + '</div></div>' +
+      '</div>';
+
+    $('pending-count-hint').textContent = list.length + (list.length === 1 ? ' student' : ' students');
+
+    if (!list.length) {
+      $('pending-list').innerHTML = '<div class="empty" style="grid-column:1/-1">' +
+        '<div class="e-icon" aria-hidden="true">\u2705</div>' +
+        '<h4>Nothing pending</h4><p>Every student in this hostel has paid this month.</p></div>';
+      return;
+    }
+
+    $('pending-list').innerHTML = list.map(function (s) {
+      var bal = S.balanceOf(s);
+      var late = lateInfo(s);
+      return '<div class="row" data-pending="' + esc(s.id) + '">' +
+        '<span class="r-main">' +
+          '<span class="r-name">' + esc(s.name) + '</span>' +
+          '<span class="r-meta">Room ' + esc(s.room) + ' \u00B7 ' + esc(hostelName(s.hostelId)) +
+            ' \u00B7 due ' + money(s.due) + ' \u00B7 got ' + money(s.paid) + '</span>' +
+        '</span>' +
+        '<span class="r-right">' +
+          '<span class="r-amt is-pending">' + money(bal) + '</span>' +
+          '<span class="' + (late.tone === 'late' ? 'days-late' : 'days-note' + (late.tone === 'new' ? ' is-new' : '')) + '">' +
+            late.label + '</span>' +
+        '</span>' +
+        '<button type="button" class="btn-sm" data-remind="' + esc(s.id) + '">Copy</button>' +
+      '</div>';
+    }).join('');
+  }
+
+  function reminderFor(s) {
+    var bal = S.balanceOf(s);
+    return 'Hi ' + s.name + ', hostel rent for Room ' + s.room + ' (' + hostelName(s.hostelId) + ') is ' +
+      money(bal) + ' pending for ' + monthName() + '. Rent ' + money(s.due) + ', received ' + money(s.paid) +
+      '. Please pay when you can. Thank you.';
+  }
+
+  function copyText(text, label) {
+    var out = $('reminder-out');
+    function show(ok) {
+      out.textContent = (ok ? 'Copied ' + label + ':\n\n' : 'Copy failed - select and copy:\n\n') + text;
+      out.hidden = false;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { show(true); },
+        function () { fallback(); });
+    } else { fallback(); }
+
+    function fallback() {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        show(ok);
+      } catch (e) { show(false); }
+    }
+  }
+
+  function copyAll() {
+    var list = pendingStudents($('pending-hostel').value);
+    if (!list.length) { return; }
+    var header = 'Pending rent - ' + monthName() + '\n\n';
+    var body = list.map(function (s, i) { return (i + 1) + '. ' + reminderFor(s); }).join('\n\n');
+    copyText(header + body, list.length + ' reminders');
+  }
+
+  $('pending-hostel').addEventListener('change', renderPending);
+  $('copy-all-btn').addEventListener('click', copyAll);
+  $('pending-list').addEventListener('click', function (e) {
+    var r = e.target.closest('[data-remind]');
+    if (r) {
+      var s = student(r.getAttribute('data-remind'));
+      if (s) { copyText(reminderFor(s), 'reminder for ' + s.name); }
+      return;
+    }
+    var row = e.target.closest('[data-pending]');
+    if (row) { window.HostelIQPayments.openForm(row.getAttribute('data-pending')); }
+  });
+
+  window.HostelIQPending = { render: renderPending };
+
+  /* ---------- App tabs ---------- */
+  function go(name) {
+    S.showAppView(name);
+    if (name === 'dashboard') { S.renderDashboard(); }
+    if (name === 'students') { window.HostelIQStudents.render(); }
+    if (name === 'student') { window.HostelIQStudents.renderOne(window.HostelIQStudents.current()); }
+    if (name === 'payments') { window.HostelIQPayRender(); }
+    if (name === 'pending') { renderPending(); }
+    var tabName = name === 'student' ? 'students' : name;
+    Array.prototype.forEach.call(document.querySelectorAll('#app-tabs .tab'), function (t) {
+      t.classList.toggle('is-on', t.getAttribute('data-tab') === tabName);
+    });
+    window.scrollTo(0, 0);
+  }
+
+  $('app-tabs').addEventListener('click', function (e) {
+    var tab = e.target.closest('[data-tab]');
+    if (tab) { go(tab.getAttribute('data-tab')); }
+  });
+
+  window.HostelIQNav = { go: go, renderAll: function () {
+    window.HostelIQStudents.render();
+    window.HostelIQPayRender();
+    renderPending();
+  } };
+
+  /* ---------- Boot ---------- */
+  if (!$('app-shell').hidden) {
+    window.HostelIQStudents.render();
+    window.HostelIQPayRender();
+    renderPending();
+  }
+})();
+
+</script>
+
+
+<style>
+/* ===== PAGE BACKGROUNDS ===== */
+body{
+  background:#eef2f7;
+  background-attachment:fixed;
+  transition:background-color .5s ease;
+  --bg-photo:none;
+}
+body::before{
+  content:"";position:fixed;inset:0;z-index:-1;
+  background-image:var(--bg-photo);
+  background-size:cover;background-position:center;
+  opacity:.28;transition:opacity .5s ease;
+}
+body[data-page="login"]{
+  background:linear-gradient(135deg,#eef2ff,#e0f2fe 55%,#fae8ff);
+  --bg-photo:url(bg-login.jpg);
+}
+body[data-page="register"]{
+  background:linear-gradient(135deg,#f5f3ff,#ede9fe 55%,#e0f2fe);
+  --bg-photo:url(bg-register.jpg);
+}
+body[data-page="dashboard"]{
+  background:linear-gradient(135deg,#f0fdf4,#ecfeff 55%,#eef2ff);
+  --bg-photo:url(bg-dashboard.jpg);
+}
+body[data-page="hostel"]{
+  background:linear-gradient(135deg,#eff6ff,#e0e7ff 55%,#f5f3ff);
+  --bg-photo:url(bg-hostel.jpg);
+}
+body[data-page="students"]{
+  background:linear-gradient(135deg,#fff7ed,#ffedd5 55%,#fef3c7);
+  --bg-photo:url(bg-students.jpg);
+}
+body[data-page="student"]{
+  background:linear-gradient(135deg,#fefce8,#fef9c3 55%,#fff7ed);
+  --bg-photo:url(bg-student.jpg);
+}
+body[data-page="payments"]{
+  background:linear-gradient(135deg,#f0fdfa,#ccfbf1 55%,#ecfdf5);
+  --bg-photo:url(bg-payments.jpg);
+}
+body[data-page="pending"]{
+  background:linear-gradient(135deg,#fef2f2,#ffe4e6 55%,#fff1f2);
+  --bg-photo:url(bg-pending.jpg);
+}
+body[data-page="reports"]{
+  background:linear-gradient(135deg,#f8fafc,#e2e8f0 55%,#f1f5f9);
+  --bg-photo:url(bg-reports.jpg);
+}
+
+/* app shell / login panel ah transparent aakki, namma
+   page background ah veliya kaattu */
+.app{background:transparent!important}
+@media (max-width:860px){
+  .shell{background:transparent!important}
+  .auth-panel{
+    background:rgba(255,255,255,.9)!important;
+    -webkit-backdrop-filter:blur(12px);
+    backdrop-filter:blur(12px);
+  }
+}
+
+/* ===== 3D HOVER TILT ===== */
+.tilt{
+  position:relative;
+  transform-style:preserve-3d;
+  transition:transform .45s cubic-bezier(.22,1,.36,1),
+             box-shadow .45s ease;
+  will-change:transform;
+}
+.tilt.is-tilting{
+  box-shadow:0 22px 45px -16px rgba(15,23,42,.45);
+  transition:transform .08s linear, box-shadow .45s ease;
+}
+.tilt-glare{
+  position:absolute;inset:0;border-radius:inherit;
+  pointer-events:none;opacity:0;transition:opacity .35s ease;
+  background:radial-gradient(circle at var(--mx,50%) var(--my,50%),
+             rgba(255,255,255,.55),transparent 58%);
+}
+.tilt.is-tilting .tilt-glare{opacity:1}
+
+/* phone la hover illa - light press tilt */
+@media (hover:none){
+  .tilt:active{transform:scale(.975) translateZ(0)}
+}
+@media (prefers-reduced-motion:reduce){
+  .tilt,.tilt.is-tilting{transform:none!important;transition:none!important}
+  .tilt-glare{display:none}
+}
+</style>
+<script>
+/* ===== page background auto-switch (works without touching
+   showView / showAppView) + 3D hover tilt ===== */
+(function () {
+  var NAMES = ['login','register','dashboard','hostel','students',
+               'student','payments','pending','reports'];
+  var last = null;
+
+  /* Ippo edhu page visible nu kandupidikkirom:
+     .view.is-active + edhu shell open ah irukku */
+  function pick() {
+    var appShell  = document.getElementById('app-shell');
+    var authShell = document.getElementById('auth-shell');
+    var scope = document;
+    if (appShell && !appShell.hidden && appShell.offsetParent !== null) {
+      scope = appShell;
+    } else if (authShell && !authShell.hidden && authShell.offsetParent !== null) {
+      scope = authShell;
+    }
+    var active = scope.querySelector('.view.is-active');
+    if (!active || !active.id) { return null; }
+    var name = active.id.replace(/^view-/, '');
+    return NAMES.indexOf(name) === -1 ? null : name;
+  }
+
+  function sync() {
+    var name = pick();
+    if (!name || name === last) { return; }
+    last = name;
+    document.body.setAttribute('data-page', name);
+  }
+
+  var timer = null;
+  function schedule() {
+    if (timer) { return; }
+    timer = setTimeout(function () { timer = null; sync(); }, 30);
+  }
+
+  /* Page maarumbodhu class/hidden maarum - adha watch panrom */
+  if (window.MutationObserver) {
+    new MutationObserver(schedule).observe(document.body, {
+      subtree: true, attributes: true,
+      attributeFilter: ['class', 'hidden', 'style']
+    });
+  }
+  document.addEventListener('click', function () { setTimeout(sync, 0); });
+  window.addEventListener('hashchange', sync);
+
+  sync();
+  setTimeout(sync, 250);
+  setTimeout(sync, 900);
+
+  /* ---------- 3D hover tilt ---------- */
+  if (window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    return;
+  }
+
+  var SEL = '.kpi,.panel,.hostel-card,.btn-sm,.tab,.chip,.seg-btn,.btn-add';
+  var current = null;
+  var counter = 0;
+
+  function reset(el) {
+    if (!el) { return; }
+    el.classList.remove('is-tilting');
+    el.style.transform = '';
+  }
+
+  function glare(el) {
+    for (var i = 0; i < el.children.length; i++) {
+      if (el.children[i].className === 'tilt-glare') { return; }
+    }
+    var g = document.createElement('span');
+    g.className = 'tilt-glare';
+    el.appendChild(g);
+  }
+
+  document.addEventListener('pointermove', function (e) {
+    if (e.pointerType && e.pointerType !== 'mouse') { return; }
+
+    var el = e.target.closest ? e.target.closest(SEL) : null;
+
+    if (el !== current) {
+      reset(current);
+      current = el;
+      if (el) {
+        el.classList.add('tilt');
+        el.classList.add('is-tilting');
+        glare(el);
+        if (!el.dataset.tiltMax) {
+          el.dataset.tiltMax = String(6 + (counter++ % 3) * 3);
+        }
+      }
+    }
+    if (!el) { return; }
+
+    var r = el.getBoundingClientRect();
+    if (!r.width || !r.height) { return; }
+
+    var px = (e.clientX - r.left) / r.width;
+    var py = (e.clientY - r.top) / r.height;
+    var m = parseFloat(el.dataset.tiltMax) || 8;
+
+    el.style.transform =
+      'perspective(800px) rotateX(' + ((0.5 - py) * m).toFixed(2) + 'deg) ' +
+      'rotateY(' + ((px - 0.5) * m).toFixed(2) + 'deg) translateZ(6px)';
+    el.style.setProperty('--mx', (px * 100).toFixed(1) + '%');
+    el.style.setProperty('--my', (py * 100).toFixed(1) + '%');
+  }, { passive: true });
+
+  document.addEventListener('mouseleave', function () {
+    reset(current);
+    current = null;
+  });
+
+  window.addEventListener('scroll', function () {
+    reset(current);
+    current = null;
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>
